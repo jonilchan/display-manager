@@ -3,14 +3,17 @@ import hashlib
 
 from .config_editor import read
 from .hyprland import Hyprland, render
+from .outputs import has_replacement
 from .interface import MirrorMode
-from .state import eligible, identity, matches, snapshot, validate_layout
+from .state import eligible, identity, matches, snapshot, target_states, validate_layout
 
 
 class HyprlandBackend:
     id = "hyprland"
     can_edit = True
+    can_toggle_outputs = True
     can_edit_vrr = False
+    persistent = True
     profile_file = "profiles-hyprland.json"
     mirror_mode: MirrorMode = "native"
     timer_env = ("HYPRLAND_INSTANCE_SIGNATURE", "XDG_CONFIG_HOME", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR")
@@ -25,6 +28,14 @@ class HyprlandBackend:
     def check_ready(self):
         self.hypr.verify_version()
 
+    def switch_panel(self, name, enable, detected):
+        self.check_ready()
+        _, desired = target_states(detected, {name: {"enabled": enable}})
+        self.stage_config({name: desired[name]}, {}, detected)
+        if self.outputs() != detected:
+            raise ValueError("Hyprland outputs changed during panel recovery")
+        self.hypr.apply(desired, [name])
+
     def events(self):
         for event in self.hypr.event_lines():
             print(event, flush=True)
@@ -38,7 +49,14 @@ class HyprlandBackend:
         return self.hypr.outputs()
 
     def apply(self, wanted, current, touched, *, best_effort=False):
-        self.hypr.apply(wanted, touched)
+        disabling = [name for name in touched if not wanted[name]["enabled"]]
+        enabling = [name for name in touched if wanted[name]["enabled"]]
+        if enabling:
+            self.hypr.apply(wanted, enabling)
+        if disabling:
+            self.hypr.wait_for(lambda: has_replacement(self.outputs(), wanted),
+                               "Hyprland could not verify a replacement display")
+            self.hypr.apply(wanted, disabling)
         self.hypr.wait_for(lambda: matches(wanted, snapshot(self.outputs())),
                            "Hyprland did not apply the requested display layout")
         return []

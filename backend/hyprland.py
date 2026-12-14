@@ -7,10 +7,10 @@ from pathlib import Path
 import re
 import socket
 import stat
-import time
 
 from .config_editor import atomic, read
-from .process import SocketBudget, available_timeout, check_deadline, preview_active
+from .process import SocketBudget, preview_active
+from .verification import wait_for
 from .rollback_session import session_pinned, verify_connected
 from .state import validate_plan
 
@@ -86,7 +86,8 @@ def normalize(monitors):
         if mirror_id != "none" and mirror_id not in names:
             raise ValueError("Hyprland reported a mirror without a connected source")
         outputs[name] = {"name": name, "make": row["make"], "model": row["model"], "serial": row["serial"] or None,
-                         "current_mode": index, "logical": logical, "mirror": names.get(mirror_id, ""),
+                         "powered": row.get("dpmsStatus"), "current_mode": index, "logical": logical,
+                         "mirror": names.get(mirror_id, ""),
                          "modes": [{"width": w, "height": h, "refresh_rate": hz, "is_preferred": i == 0}
                                    for i, (w, h, hz) in enumerate(modes)]}
     return outputs
@@ -194,12 +195,8 @@ class Hyprland:
             raise ValueError(f"Hyprland could not reload: {reply}")
 
     def wait_for(self, condition, error):
-        for _ in range(14):
-            if condition():
-                return
-            time.sleep(available_timeout(.15))
-            check_deadline()
-        raise ValueError(error)
+        if not wait_for(condition, attempts=14, interval=.15):
+            raise ValueError(error)
 
     def write(self, states, expected_source, transaction, record, verify):
         _, old = self.config()

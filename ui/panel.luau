@@ -514,8 +514,8 @@ local function displaySelector(name, names)
     local suffix = ""
     if enabled ~= nil and enabled ~= live.enabled then
       suffix = " · " .. tr(enabled and "will_enable" or "will_disable")
-    elseif not live.enabled then
-      suffix = " · " .. tr("off")
+    elseif view.detected[connector].outputStatus ~= "active" then
+      suffix = " · " .. tr("output_" .. view.detected[connector].outputStatus)
     end
     table.insert(options, number .. "  ·  " .. connector .. suffix)
   end
@@ -588,8 +588,8 @@ local function settingsPage(name, names)
   if output.serial and output.serial ~= "" then table.insert(identity, output.serial) end
   local identityText = #identity > 0 and table.concat(identity, " · ") or tr("unknown")
   local powerControl
-  if (view.capabilities or {}).outputToggle == false then
-    powerControl = muted(tr(enabled and "output_active" or "output_disabled"))
+  if (view.capabilities or {}).outputToggle ~= true or output.outputStatus == "incomplete" then
+    powerControl = muted(tr("output_" .. output.outputStatus))
   else
     powerControl = ui.toggle({ checked = enabled, onChange = function(value)
       edit(name, "enabled", value == "true"); render()
@@ -600,6 +600,10 @@ local function settingsPage(name, names)
       ui.column({ flexGrow = 1, gap = 2, tooltip = not output.serial and tr("no_serial") or nil },
         { label(name), muted(identityText) }), powerControl }),
   }
+  if (view.capabilities or {}).outputToggle == true and fields.enabled == nil
+      and (output.outputStatus == "asleep" or output.outputStatus == "mirrored") then
+    table.insert(settings, muted(tr("output_" .. output.outputStatus)))
+  end
   if enabled then
     for _, control in ipairs(modeControls(name, output, old, fields)) do table.insert(settings, control) end
     for _, control in ipairs(scaleControls(name, fields.scale or old.scale or 1)) do table.insert(settings, control) end
@@ -608,8 +612,9 @@ local function settingsPage(name, names)
       table.insert(settings, field(tr("rotation"), select({ "0°", "90°", "180°", "270°" }, angle - 1,
         function(i) edit(name, "transform", transforms[tonumber(i) + 1]); render() end, 104)))
     end
+    local mode = (view.capabilities or {}).vrrMode
     local policies = (view.capabilities or {}).vrrPolicies or {}
-    if old.vrrPolicy and #policies > 0 then
+    if mode == "policy" and old.vrrPolicy and #policies > 0 then
       local values = {}
       for _, policy in ipairs(policies) do table.insert(values, tr("vrr_policy." .. policy)) end
       local index = table.find(policies, fields.vrrPolicy or old.vrrPolicy) or 1
@@ -617,10 +622,10 @@ local function settingsPage(name, names)
         edit(name, "vrrPolicy", policies[tonumber(i) + 1]); render()
       end)))
       table.insert(settings, muted(tr(output.vrr_enabled and "vrr_active" or "vrr_inactive")))
-    elseif output.vrr_supported and view.compositor == "niri" then
+    elseif output.vrr_supported and mode == "activity" then
       table.insert(settings, field(tr("vrr"), muted(tr(output.vrr_enabled and "vrr_active" or "vrr_inactive"))))
-      table.insert(settings, muted(tr("niri_vrr_read_only")))
-    elseif output.vrr_supported and (view.capabilities or {}).vrrEdit ~= false then
+      table.insert(settings, muted(tr("vrr_activity_only")))
+    elseif output.vrr_supported and mode == "toggle" then
       local vrr = if fields.vrr == nil then old.vrr else fields.vrr
       table.insert(settings, field(tr("vrr"), ui.toggle({ checked = vrr == true, onChange = function(value)
         edit(name, "vrr", value == "true"); render()
@@ -634,7 +639,7 @@ local function settingsPage(name, names)
 end
 
 local function profiles(names)
-  local toggles = (view.capabilities or {}).outputToggle ~= false
+  local toggles = (view.capabilities or {}).outputToggle == true
   local list = if toggles then { "internal", "external", "extend" } else {}
   local options = if toggles then { tr("internal"), tr("external"), tr("extend") } else {}
   local builtins = #list
@@ -686,7 +691,7 @@ local function mirrorPage(names)
     return section(tr("mirror"), card({ muted(tr("mirror_unsupported")) }))
   end
   local info = view.mirror or {}
-  local children = { muted(tr(info.native and "mirror_native_hint" or "mirror_window_hint")) }
+  local children = { muted(tr((view.capabilities or {}).mirrorMode == "native" and "mirror_native_hint" or "mirror_window_hint")) }
   if info.status == "running" then
     table.insert(children, field(tr("mirror_source"), label(info.source)))
     table.insert(children, field(tr("mirror_target"), label(table.concat(info.targets, ", "))))
@@ -700,7 +705,7 @@ local function mirrorPage(names)
   else
     local active = {}
     for _, name in ipairs(names) do
-      if view.current[name].enabled then table.insert(active, name) end
+      if view.detected[name].outputStatus == "active" then table.insert(active, name) end
     end
     if #active < 2 then
       table.insert(children, label(tr("mirror_needs_two")))
@@ -776,8 +781,7 @@ local function readOnlyOutputs(names)
   if #names == 0 then table.insert(children, card({ label(tr("no_outputs")) })) end
   for _, name in ipairs(names) do
     local output = view.detected[name]
-    local status = if not output.enabled then "output_disabled"
-      elseif output.powered == false then "output_asleep" else "output_active"
+    local status = "output_" .. output.outputStatus
     local identity = table.concat({ output.make or "", output.model or "" }, " ")
     local lines = { label(name .. " · " .. tr(status)) }
     if identity:match("%S") then table.insert(lines, muted(identity)) end
@@ -917,6 +921,7 @@ render = function()
 end
 
 local function updateView(value)
+  if view.topologyToken ~= value.topologyToken then chosenInternal = nil end
   local priorId = view.pending and view.pending.id
   local nextId = value.pending and value.pending.id
   if nextId ~= priorId then

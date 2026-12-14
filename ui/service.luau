@@ -11,7 +11,7 @@ local retryId, retryDeadline
 local mirrorRefreshAt = 0
 local lastRestoreNotice
 local profiles = {}
-local profileName, profileCoverage
+local profileName
 local savedProfile = nil
 local mismatch = ""
 local profileTopology, profileLayout = nil, nil
@@ -73,7 +73,12 @@ local function replaceView(fresh, keptProfile)
   else
     fresh.retryRestore = nil
   end
-  if pending and pending.profile and not pending.profileCoverage and profileCoverage then pending.profileCoverage = profileCoverage end
+  local coverage = (pending and pending.profileCoverage) or fresh.profileCoverage
+  if coverage then
+    local all = table.clone(coverage.missing or {})
+    for _, name in ipairs(coverage.unmatched or {}) do table.insert(all, name) end
+    mismatch = table.concat(all, ", ")
+  end
   expiresMs = nil
   if pending then
     expiresMs = noctalia.nowMs() + (pending.remainingMs or pending.remaining * 1000)
@@ -227,7 +232,7 @@ run = function(action, payload)
         table.sort(changed)
         if #changed > 0 then mismatch = table.concat(changed, ", ") end
       end
-      if not view.pending then profileName, profileCoverage = nil, nil end
+      if not view.pending then profileName = nil end
     else
       view.status = "error"
       view.detail = result.stderr or ""
@@ -255,7 +260,7 @@ run = function(action, payload)
     if action == "keep" and view.status == "saved" then
       noctalia.notify(noctalia.tr(view.keptForSession == true and "session_kept" or "status.saved"))
     end
-    if action == "view" and type(fresh) == "table" then readProfiles() end
+    if type(fresh) == "table" and (action == "view" or fresh.status == "profile_stale") then readProfiles() end
     drain()
   end, 25000)
   if not started then
@@ -276,8 +281,7 @@ local function identify()
   local labels = {}
   for number, name in ipairs(sortedKeys(view.detected or {})) do
     local output = view.detected[name]
-    local current = view.current and view.current[name]
-    if output.powered ~= false and (output.enabled == true or (current and current.enabled)) then
+    if output.outputStatus == "active" then
       labels[name] = number
     end
   end
@@ -290,93 +294,12 @@ end
 
 local function useProfile(which, internal)
   if (view.capabilities or {}).edit == false or queuedAction then return end
-  local detected, current = view.detected or {}, view.current or {}
-  local edits, missing, unmatched = {}, {}, {}
-  local duplication = false
-  if which == "internal" or which == "external" or which == "extend" then
-    if (view.capabilities or {}).outputToggle == false then return end
-    local x = 0
-    if which ~= "extend" and not internal then
-      for _, name in ipairs(sortedKeys(detected)) do
-        if name:sub(1, 3) == "eDP" then internal = name; break end
-      end
-      if not internal then
-        view.status = "choose_internal"; publish(); return
-      end
-    end
-    for _, name in ipairs(sortedKeys(detected)) do
-      local output, old = detected[name], current[name]
-      local enabled = which == "extend" or (which == "internal" and name == internal)
-        or (which == "external" and name ~= internal)
-      edits[name] = { enabled = enabled }
-      if enabled then
-        local mode = output.modes[1]
-        for _, candidate in ipairs(output.modes) do
-          if candidate.is_preferred then mode = candidate; break end
-        end
-        if not old.enabled and not mode then
-          view.status = "error"; view.detail = name .. ": no available mode"; publish(); return
-        end
-        edits[name].x, edits[name].y = x, 0
-        x += old.width or mode.width
-      end
-    end
-  else
-    local profile = profiles[which]
-    if not profile then return end
-    local used, resolved = {}, {}
-    for _, entry in pairs(profile.displays or profile) do
-      local candidates = {}
-      if entry.serial and entry.serial ~= "" then
-        for name, output in pairs(detected) do
-          if output.serial == entry.serial and output.make == entry.make and output.model == entry.model then
-            table.insert(candidates, name)
-          end
-        end
-      end
-      local same = detected[entry.connector]
-      local name = #candidates == 1 and candidates[1] or nil
-      if not name and same and same.make == entry.make and same.model == entry.model and same.serial == entry.serial then
-        name = entry.connector
-      end
-      if name and not used[name] then
-        used[name] = true
-        resolved[entry.connector] = name
-        edits[name] = table.clone(entry.state)
-        if (view.capabilities or {}).vrrEdit == false then edits[name].vrr = nil end
-        if not current[name].vrrPolicy then edits[name].vrrPolicy = nil end
-      else
-        table.insert(missing, entry.connector)
-      end
-    end
-    for name in pairs(detected) do if not used[name] then table.insert(unmatched, name) end end
-    if profile.duplication then
-      local source = resolved[profile.duplication.source]
-      local targets, unavailable = {}, {}
-      if not source then table.insert(unavailable, profile.duplication.source) end
-      for _, connector in ipairs(profile.duplication.targets) do
-        local target = resolved[connector]
-        if target then table.insert(targets, target) else table.insert(unavailable, connector) end
-      end
-      if #unavailable > 0 then
-        view.status, view.detail = "profile_mirror_missing", table.concat(unavailable, ", ")
-        publish()
-        return
-      end
-      duplication = { source = source, targets = targets }
-    end
-  end
-  profileName = which
-  table.sort(missing)
-  table.sort(unmatched)
-  profileCoverage = (#missing > 0 or #unmatched > 0) and {
-    missing = #missing > 0 and missing or nil,
-    unmatched = #unmatched > 0 and unmatched or nil,
-  } or nil
-  local all = table.clone(missing)
-  for _, name in ipairs(unmatched) do table.insert(all, name) end
-  mismatch = table.concat(all, ", ")
-  run("preview-profile", { edits = edits, duplication = duplication, profileCoverage = profileCoverage })
+  local builtin = which == "internal" or which == "external" or which == "extend"
+  if builtin and (view.capabilities or {}).outputToggle ~= true then return end
+  if not builtin and not profiles[which] then return end
+  profileName, mismatch = which, ""
+  run("preview-profile", { profileName = which, internal = internal, topologyToken = view.topologyToken,
+    dataDir = dataDir, profileFile = profileFile, expected = profileRevisions[which] })
 end
 
 local function writeProfiles(request)
@@ -390,7 +313,8 @@ local function writeProfiles(request)
       local state = table.clone(view.current[connector])
       state.width, state.height, state.mirror = nil, nil, nil
       state.vrrSelector, state.vrrOverride = nil, nil
-      if (view.capabilities or {}).vrrEdit == false then state.vrr = nil end
+      if (view.capabilities or {}).vrrMode ~= "toggle" then state.vrr = nil end
+      if (view.capabilities or {}).vrrMode ~= "policy" then state.vrrPolicy = nil end
       entries[connector] = { connector = connector, make = output.make, model = output.model,
         serial = output.serial, state = state }
     end
@@ -448,7 +372,7 @@ noctalia.state.watch("displayCommand", function(request)
     run(request.action, request.payload)
   elseif request.action == "preview" or request.action == "preview-draft" or request.action == "view"
       or request.action == "keep" or request.action == "restore" or request.action == "retry-restore" then
-    if request.action == "preview" or request.action == "preview-draft" then profileName, profileCoverage = nil, nil; mismatch = "" end
+    if request.action == "preview" or request.action == "preview-draft" then profileName = nil; mismatch = "" end
     run(request.action, request.payload)
   end
 end)
@@ -492,7 +416,7 @@ end
 noctalia.setUpdateInterval(250)
 -- The helper emits a change event for the compositor attached to this session.
 local helperArg = "'" .. helper:gsub("'", "'\\''") .. "'"
-noctalia.runStream("while true; do python3 " .. helperArg .. " events 2>/dev/null; sleep 2; done",
+noctalia.runStream("while true; do python3 " .. helperArg .. " watch 2>/dev/null; sleep 2; done",
   function(line)
     if line == "outputs" then run("view"); return end
     local event = noctalia.json.decode(line)

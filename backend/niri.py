@@ -7,11 +7,13 @@ import subprocess
 import time
 
 from .config_editor import Config, root_config
-from .interface import MirrorMode
-from .mirror import Mirror
+from .mirror import WindowMirrorBackend
+from .niri_mirror import NiriMirror
 from .niri_config_evidence import can_verify, config_events, confirm_reload, journal_path, reload_current
-from .process import SocketBudget, check_deadline, command
+from .outputs import has_replacement
+from .process import SocketBudget, command
 from .rollback_session import SessionReplaced, session_pinned, verify_connected
+from .verification import wait_for
 from .state import TRANSFORMS, identity, matches, snapshot, validate_layout
 
 
@@ -79,27 +81,26 @@ def mirror_command(*args):
     return command(*args)
 
 
-def apply_states(wanted, current, touched, *, best_effort=False, record_step=None, read_outputs=outputs):
+def apply_states(wanted, current, touched, *, best_effort=False, record_step=None, read_outputs=None):
+    read_outputs = read_outputs or outputs
     failures = []
     owned_enabled = {}
 
     def record_power_on(name, original):
         # Niri acknowledges the output action before the idle callback applies it.
         # Briefly wait for readback instead of assuming that On chose our final mode.
-        for attempt in range(5):
-            check_deadline()
-            detected = read_outputs()
-            output = detected.get(name)
+        def probe():
+            output = read_outputs().get(name)
             if output is None or identity(output) != original:
                 raise ValueError(f"Niri output changed while enabling {name}")
             active = snapshot({name: output})[name]
-            if active["enabled"] and "transform" in active:
-                owned_enabled[name] = active
-                record_step(name, active)
-                return
-            if attempt < 4:
-                time.sleep(.05)
-        raise ValueError(f"Could not verify the enabled layout of {name}")
+            return active if active["enabled"] and "transform" in active else None
+
+        active = wait_for(probe, attempts=5, interval=.05)
+        if not active:
+            raise ValueError(f"Could not verify the enabled layout of {name}")
+        owned_enabled[name] = active
+        record_step(name, active)
 
     def apply(name, *args):
         try:
@@ -154,8 +155,7 @@ def apply_states(wanted, current, touched, *, best_effort=False, record_step=Non
         if name not in disabling:
             continue
         try:
-            observed = snapshot(outputs())
-            if not any(state["enabled"] for other, state in observed.items() if other not in disabling):
+            if not has_replacement(read_outputs(), wanted):
                 raise ValueError("could not verify a replacement display before turning this one off")
         except SessionReplaced:
             raise
@@ -206,12 +206,13 @@ def persistent_edits(states, before):
     return result
 
 
-class NiriBackend:
+class NiriBackend(WindowMirrorBackend):
     id = "niri"
     can_edit = True
+    can_toggle_outputs = True
     can_edit_vrr = False
+    vrr_activity_only = True
     profile_file = "profiles.json"
-    mirror_mode: MirrorMode = "window"
     timer_env = ("NIRI_SOCKET", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR")
 
     def __init__(self, socket):
@@ -228,10 +229,13 @@ class NiriBackend:
         return bool(pending.get("files"))
 
     def bind_runtime(self, path):
-        self.mirror = Mirror(path, mirror_command)
+        self.mirror = NiriMirror(path, mirror_command)
 
     def check_ready(self):
         pass
+
+    def switch_panel(self, name, enable, detected):
+        output_command(name, "on" if enable else "off")
 
     def events(self):
         os.execvp("niri", ["niri", "msg", "--json", "event-stream"])
@@ -317,18 +321,3 @@ class NiriBackend:
 
     def adjust_restore(self, wanted, pending):
         pass
-
-    def duplication(self, detected):
-        return self.mirror.plan(detected)
-
-    def check_group(self, group, enabled):
-        return self.mirror.check(group, enabled)
-
-    def mirror_view(self, detected):
-        return self.mirror.view(detected)
-
-    def apply_window_mirror(self, group, detected):
-        self.mirror.apply(group, detected)
-
-    def stop_window_mirror(self):
-        self.mirror.stop(self.mirror.state())

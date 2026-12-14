@@ -136,7 +136,10 @@ class UmbrielTest(unittest.TestCase):
                             child.kill()
 
             view = json.loads(run("view", {"cmd": "outputs"}, [{"ok": [OUTPUT]}]))
-            self.assertEqual(view["capabilities"], {"edit": False, "mirrorMode": "none", "persist": False, "vrrEdit": False, "vrrPolicies": []})
+            self.assertEqual(view["capabilities"], {
+                "edit": False, "mirrorMode": "none", "persist": False, "outputToggle": False,
+                "panelRecovery": False, "vrrMode": "none", "vrrEdit": False, "vrrPolicies": [],
+            })
             self.assertIsNone(view["pending"])
             self.assertIsNone(view["profileFile"])
             initial = {"event": "outputs", "data": [OUTPUT]}

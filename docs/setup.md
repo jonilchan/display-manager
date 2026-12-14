@@ -2,6 +2,34 @@
 
 Install the plugin from the [README](../README.md) first. Start Noctalia inside the target Wayland session so the plugin and rollback timer use that compositor. Set the opt-in environment variables for the process that launches Noctalia. Setting them in a terminal after Noctalia has started does not enable editing.
 
+## Choosing an internal display
+
+The internal-only and external-only presets recognize `eDP-`, `LVDS-` and `DSI-` connectors. If none or several match, choose the internal display in the panel. Automatic recovery requires exactly one recognized panel. Wake sleeping displays before switching layouts. A sleeping, mirrored or incompletely reported output cannot serve as the last independent screen.
+
+## Applying saved profiles
+
+Profiles belong to the compositor where you saved them. When you preview a saved profile, the plugin checks its revision and the current layout. If either has changed, review the refreshed information and try again.
+
+A matching display on the saved connector keeps its settings. A display can move to another connector when the make, model and usable serial number together identify exactly one saved display and one connected display. Missing, placeholder and repeated serials cannot identify a move. Two indistinguishable screens swapped between the same ports retain the settings for those ports.
+
+The confirmation lists missing displays and connected displays outside the profile. The latter keep their current settings. If no display matches or a duplication group is incomplete, the plugin skips the preview. Moving a display does not rewrite the saved profile or change the connector required for automatic laptop panel recovery.
+
+## Using Duplicate
+
+Niri and writable Umbriel use one `wl-mirror` window per target. Keep the selected screens awake during startup. If a target fails to open, the plugin stops the windows from that launch. After startup you can unplug one target and continue using the others. Disconnecting the source ends the group. Switching workspaces can hide the windows. Hyprland uses its native mirror layout and the timed confirmation instead.
+
+## Laptop panel recovery
+
+The running plugin service checks outputs every two seconds and after supported output events. If all outputs are disabled and exactly one internal panel (eDP, LVDS or DSI) is present, it temporarily enables that panel. Recovery never edits configuration or profiles.
+
+- Niri, Sway and Scroll support recovery by default. Hyprland requires a panel enrolled in the loaded generated Lua file.
+- Umbriel and Labwc require their editing opt-ins below. Labwc also requires an observed external disconnect because its output protocol lacks a separate power flag.
+- Mango, dwl, KDE and read-only sessions do not run recovery.
+
+If the service saw an external-only layout before unplugging, it switches the recovered panel off once the same external display is active again on its original connector. It leaves the panel on if you change its layout, restart the service or plug in a different monitor. A service started after unplugging cannot identify the previous monitor.
+
+Pending previews, sleeping or mirrored outputs, a reported session lock and a running same-user Kanshi instance defer changes. A closed ACPI lid delays panel activation until reopening. With no ACPI lid sensor the service assumes the lid is open. Lock detection relies on the locker updating logind’s `LockedHint` and on `loginctl` being available. No DPMS command is issued.
+
 ## Use Niri displays
 
 Use Niri 25.11 or newer. Noctalia needs `NIRI_SOCKET` from the session. If Niri starts with a nondefault configuration, pass `NIRI_CONFIG` to Noctalia too.

@@ -1,4 +1,5 @@
 """Opt-in Umbriel editing through wlr-output-management and a managed TOML include."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -8,13 +9,16 @@ import tempfile
 import time
 
 from .config_editor import atomic, read
+from .outputs import check_replacement, losing_outputs
 from .process import command
-from .rollback_session import external_ipc
-from .interface import MirrorMode
+from .rollback_session import SessionReplaced, external_ipc
+from .mirror import WindowMirrorBackend
 from .umbriel_mirror import UmbrielMirror
 from .state import geometry, identity, matches, mode_value, snapshot, validate_layout
 from .umbriel import UmbrielBackend, read_reply
+from .verification import wait_for
 from .wlr_randr import arguments
+from .wlr_session import switch_wlr_panel
 from .umbriel_vrr import POLICIES, VRR_KEYS, policy_snapshot, set_policy, vrr_changes
 
 try:
@@ -83,9 +87,10 @@ def render_managed(output):
     return text
 
 
-class UmbrielWritableBackend(UmbrielBackend):
+class UmbrielWritableBackend(WindowMirrorBackend, UmbrielBackend):
     can_edit = True
-    mirror_mode: MirrorMode = "window"
+    can_toggle_outputs = True
+    switch_panel = switch_wlr_panel
     profile_file = "profiles-umbriel.json"
     can_edit_vrr = False
     vrr_policies = POLICIES
@@ -103,6 +108,11 @@ class UmbrielWritableBackend(UmbrielBackend):
 
     def bind_runtime(self, path):
         self.mirror = UmbrielMirror(path, command, self.windows)
+
+    @contextmanager
+    def hotplug_events(self):
+        with self.request({"cmd": "subscribe", "events": ["outputs"]}) as (connection, _):
+            yield connection
 
     def windows(self):
         return self.ipc("windows").get("ok")
@@ -213,6 +223,12 @@ class UmbrielWritableBackend(UmbrielBackend):
             validate_layout(desired_layout)
             argv = arguments(desired_layout, layout_edits)
             external_ipc(command, "wlr-randr", "--dryrun", *argv)
+            if losing_outputs(observed, desired_layout):
+                fresh = self.outputs()
+                if ({name: identity(o) for name, o in fresh.items()} != initial_ids
+                        or not matches(observed, snapshot(fresh))):
+                    raise ValueError("Umbriel outputs changed after the dry run")
+                check_replacement(fresh, observed, desired_layout, planned=True)
             external_ipc(command, "wlr-randr", *argv)
         return []
 
@@ -283,23 +299,27 @@ class UmbrielWritableBackend(UmbrielBackend):
             set_policy(self.policy_ipc, state["vrrSelector"], None)
             expected[name]["vrrOverride"] = False
         deadline = time.monotonic() + 2
-        for _ in range(8):
-            time.sleep(.15)
+
+        def effective_config():
             try:
                 effective = all(time.monotonic() < deadline and
                                 self.config_value(state.get("vrrSelector", name), key,
                                                   timeout=min(.25, max(.01, deadline - time.monotonic()))) == value
                                 for name, state in changes.items()
                                 for key, value in managed_fields(name, state, pending["before"], policies).items())
+            except SessionReplaced:
+                raise
             except (ValueError, OSError):
                 effective = False
-            if effective:
-                detected = self.outputs()
-                if ({name: identity(output) for name, output in detected.items()} == pending["identities"]
-                        and matches(expected, snapshot(detected))):
-                    return changes
-            if time.monotonic() >= deadline:
-                break
+            if not effective:
+                return False
+            detected = self.outputs()
+            if {name: identity(output) for name, output in detected.items()} != pending["identities"]:
+                raise ValueError("Umbriel displays changed while loading the include")
+            return matches(expected, snapshot(detected))
+
+        if wait_for(effective_config, attempts=8, interval=.15, deadline=deadline, delay_first=True):
+            return changes
         raise ValueError("Umbriel did not load the include or another setting takes precedence")
 
     def after_restore_files(self, pending):
@@ -324,18 +344,3 @@ class UmbrielWritableBackend(UmbrielBackend):
                      (old.get("vrrPolicy"), old.get("vrrSelector")))):
                 for key in VRR_KEYS:
                     old.pop(key, None)
-
-    def duplication(self, detected):
-        return self.mirror.plan(detected)
-
-    def check_group(self, group, enabled):
-        return self.mirror.check(group, enabled)
-
-    def mirror_view(self, detected):
-        return self.mirror.view(detected)
-
-    def apply_window_mirror(self, group, detected):
-        self.mirror.apply(group, detected)
-
-    def stop_window_mirror(self):
-        self.mirror.stop(self.mirror.state())

@@ -6,9 +6,10 @@ import stat
 
 from .interface import MirrorMode, OutputManagerActive
 from .polling import PollingOutputReader
+from .outputs import check_replacement
 from .process import command
 from .rollback_session import external_ipc
-from .state import geometry, identity, matches, mode_value, snapshot, validate_layout
+from .state import geometry, identity, matches, mode_value, snapshot, target_states, validate_layout
 from .wlr_randr import arguments, normalize
 
 
@@ -34,6 +35,21 @@ def kanshi_running():
     return False
 
 
+def switch_wlr_panel(backend, name, enable, detected):
+    # No config, VRR policy or mirror changes during automatic recovery.
+    _, desired = target_states(detected, {name: {"enabled": enable}})
+    if enable and not any(mode["refresh_rate"] > 0 and mode_value(mode) == desired[name]["mode"]
+                          for mode in detected[name]["modes"]):
+        raise ValueError("Panel has no usable preferred mode")
+    args = arguments(desired, [name])
+    if kanshi_running():
+        raise OutputManagerActive("Kanshi is managing the displays")
+    external_ipc(command, "wlr-randr", "--dryrun", *args)
+    if backend.outputs() != detected or kanshi_running():
+        raise ValueError("Display state or manager changed after the dry run")
+    external_ipc(command, "wlr-randr", *args)
+
+
 class WlrSessionReader(PollingOutputReader):
     id = "wlroots"
     label = "Wayland"
@@ -54,6 +70,7 @@ class WlrSessionReader(PollingOutputReader):
 
 class WlrSessionBackend(WlrSessionReader):
     can_edit = True
+    can_toggle_outputs = True
     can_edit_vrr = False
     persistent = False
     timer_env = ("WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP", "PATH")
@@ -137,6 +154,7 @@ class WlrSessionBackend(WlrSessionReader):
         if (socket != self.socket_identity() or {name: identity(output) for name, output in fresh.items()} != ids
                 or not matches(actual, snapshot(fresh))):
             raise ValueError(f"{self.label} display state changed after the dry run")
+        check_replacement(fresh, actual, actual | wanted, planned=True)
         external_ipc(command, "wlr-randr", *argv)
         return []
 

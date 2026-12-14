@@ -1,5 +1,5 @@
 """Display transactions and systemd-owned rollback."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 import hashlib
 import json
@@ -12,12 +12,17 @@ import time
 import uuid
 
 from .backends import select_backend
+from .capabilities import can_persist, can_recover, capability_view
 from .config_editor import atomic, read
+from .hotplug import watch
 from .interface import DisplayBackend, OutputManagerActive, OutputReader
+from .matching import ProfileIssue, resolve_profile
+from .outputs import check_replacement, describe, has_replacement, losing_outputs
 from .process import check_deadline, command, preview_deadline
 from .profiles import profile_request
 from .rollback_session import (SessionReplaced, capture_endpoints, endpoint_paths, pinned_endpoints,
                                verify_endpoints)
+from .verification import verify_layout
 from .state import eligible, identity, matches, rollback_layout, save_values, snapshot, target_states, validate_layout
 
 
@@ -111,19 +116,10 @@ def pinned_timeout(directory, transaction):
 
 
 def output_view(backend: OutputReader, detected, *, persist=None):
-    native_settings = getattr(backend, "native_settings", None)
     current = snapshot(detected)
-    return {"detected": detected, "current": current, "topologyToken": layout_token(backend, detected, current),
+    return {"detected": describe(detected), "current": current, "topologyToken": layout_token(backend, detected, current),
             "compositor": backend.id, "mirror": backend.mirror_view(detected),
-            "capabilities": {"edit": backend.can_edit, "mirrorMode": backend.mirror_mode,
-                             "persist": getattr(backend, "persistent", backend.can_edit) if persist is None else persist,
-                             "vrrEdit": getattr(backend, "can_edit_vrr", backend.can_edit),
-                             "vrrPolicies": getattr(backend, "vrr_policies", ()),
-                             **({"outputToggle": False} if not getattr(backend, "can_toggle_outputs", True)
-                                else {}),
-                             **({"nativeSettings": native_settings,
-                                  "nativeSettingsAvailable": backend.native_settings_available}
-                                if native_settings else {})},
+            "capabilities": capability_view(backend, persist=persist),
             "profileFile": backend.profile_file}
 
 
@@ -191,16 +187,13 @@ class Session:
         atomic(self.status, json.dumps({"status": status, "detail": detail, **extra}))
         self.marker.unlink(missing_ok=True)
 
-    def transaction_persistent(self, pending):
-        if not pending["changed"]:
-            return False  # Window-only changes are runtime state.
-        check = getattr(self.backend, "pending_persistent", None)
-        return check(pending) if check is not None else getattr(self.backend, "persistent", self.backend.can_edit)
-
     def preview_valid(self, pending):
         detected = self.detect()
         if ({name: identity(output) for name, output in detected.items()} != pending["identities"]
                 or not matches(pending["desired"], snapshot(detected))):
+            return False
+        if (losing_outputs(pending["before"], pending["desired"])
+                and not has_replacement(detected, pending["desired"])):
             return False
         if not pending["files"]:
             return True
@@ -258,11 +251,10 @@ class Session:
                 context = {name: wanted.get(name, current[name]).copy() for name in matching}
                 self.backend.adjust_restore(context, pending)
                 wanted = {name: context[name] for name in wanted}
-            if not any(state["enabled"] for state in (current | wanted).values()):
-                active = next((name for name, state in current.items() if state["enabled"]), None)
-                if active is not None:
-                    wanted.pop(active, None)
-                    failures.append(f"Kept {active} enabled because no replacement display was available")
+            if not has_replacement(detected, current | wanted, planned=True):
+                for name in losing_outputs(current, wanted):
+                    wanted.pop(name)
+                    failures.append(f"Kept {name} enabled because no replacement display was available")
             affected = [name for name, state in wanted.items() if not matches({name: state}, current)]
             if affected:
                 target = current | wanted
@@ -275,13 +267,15 @@ class Session:
                                            lambda name, fields: self.record_step(journal, pending, name, fields)))
                 else:
                     failures.extend(self.backend.apply(target, current, affected, best_effort=True))
-            restored = self.detect()
+            restored = verify_layout(self.detect, current, wanted, pending["identities"], restoring=True)
+            if restored is None:
+                failures.append("The compositor did not restore all available displays")
+                # A failed layout must not skip independent window-mirror cleanup.
+                restored = self.detect()
+            else:
+                retryable = file_io_failed
             self.check_rollback_session(pending)
             active = snapshot(restored)
-            if matches(wanted, active):
-                retryable = file_io_failed
-            else:
-                failures.append("The compositor did not restore all available displays")
             if self.backend.mirror_mode == "window" and "mirrorBefore" in pending:
                 now_matching = {name for name in matching if name in restored and active[name]["enabled"]
                                 and identity(restored[name]) == pending["identities"][name]}
@@ -335,7 +329,7 @@ class Session:
                 state["enabled"] != pending["desired"][name]["enabled"]
                 for name, state in pending["before"].items()
             )
-        persist = self.transaction_persistent(pending) if pending and "changed" in pending else None
+        persist = can_persist(self.backend, pending) if pending and "changed" in pending else None
         retry = None if pending else self.recovery_record()
         retry_ms = math.floor((retry["retryUntil"] - time.monotonic()) * 1000) if retry else 0
         return {**output_view(self.backend, detected, persist=persist), "pending": public_pending,
@@ -359,7 +353,7 @@ class Session:
         return entry
 
     def preview(self, edits, *, profile=False, duplication=None, mirror_action=False,
-                draft_token=None, profile_coverage=None) -> bool:
+                draft_token=None, profile_coverage=None, profile_spec=None) -> bool:
         if self.pending():
             raise ValueError("A preview is already in progress")
         pinned = {"backend": self.backend.id, "endpoints": capture_endpoints(self.backend),
@@ -367,12 +361,18 @@ class Session:
         detected = self.detect()
         if draft_token is not None and draft_token != layout_token(self.backend, detected, snapshot(detected)):
             raise StaleDraft("Displays changed since the draft was created")
+        if profile_spec is not None:
+            edits, duplication, coverage = resolve_profile(self.backend, profile_spec, detected)
+            if profile_coverage is None:
+                profile_coverage = {}
+            profile_coverage.update(coverage)
         before, desired = target_states(detected, edits, check_layout=False)
         mirror_before = self.backend.duplication(detected)
         enabled_after = {name for name, state in desired.items() if state["enabled"]}
         mirror_after = (self.backend.check_group(duplication, enabled_after) if profile or mirror_action
                         else eligible(mirror_before, enabled_after))
         self.backend.prepare_layout(desired, mirror_after, before, edits)
+        check_replacement(detected, before, desired, planned=True)
         changed = self.backend.changed(before, desired)
         if not changed and mirror_after == mirror_before:
             return False
@@ -410,10 +410,10 @@ class Session:
                         self.record_step(self.marker, pending, name, fields)
 
                     apply_preview(desired, before, changed, record_step)
-                observed = snapshot(self.detect())
+                readback = verify_layout(self.detect, before, desired, pending["identities"])
                 self.check_rollback_session(pending)
                 check_deadline()
-                if not matches(desired, observed):
+                if readback is None:
                     raise ValueError("The compositor did not apply the requested mode, scale or layout")
                 atomic(self.status, json.dumps({"status": "preview", "detail": ""}))
             return True
@@ -435,6 +435,7 @@ class Session:
                         or not matches(pending["desired"], snapshot(detected))):
                     raise ValueError("Outputs changed during preview")
                 self.check_rollback_session(pending)
+                check_replacement(detected, pending["before"], pending["desired"])
                 saved = self.write_layout(pending) if pending["changed"] else None
                 if self.backend.mirror_mode == "window" and (
                         pending.get("profile") or pending.get("mirrorBefore") != pending.get("mirrorAfter")):
@@ -444,7 +445,7 @@ class Session:
                 self.check_rollback_session(pending)
                 if saved:
                     atomic(self.saved, json.dumps(saved))
-                self.finish(pending, "saved", keptForSession=not self.transaction_persistent(pending))
+                self.finish(pending, "saved", keptForSession=not can_persist(self.backend, pending))
         except Exception:
             self.restore_owned(pending)
             raise
@@ -516,18 +517,29 @@ def main(action, raw=None):
             request = json.loads(raw)
             profile = action == "preview-profile"
             draft = action == "preview-draft"
-            edits = request["edits"] if profile or draft else request
-            duplication = (request.get("duplication") or None) if profile else None
-            token = request.get("topologyToken") if draft else None
-            if draft and not isinstance(token, str):
+            named = profile and "profileName" in request
+            token = request.get("topologyToken") if draft or profile else None
+            if (draft or named) and not isinstance(token, str):
                 raise ValueError("The display draft is missing its layout token")
+            # Legacy CLI clients may still provide pre-resolved profile edits.
+            edits, duplication, coverage = request, None, {}
+            if named:
+                edits = None
+            elif profile or draft:
+                edits = request["edits"]
+                if profile:
+                    duplication = request.get("duplication") or None
+                    coverage = read_profile_coverage(request)
             try:
                 changed = session.preview(edits, profile=profile, duplication=duplication, draft_token=token,
-                                          profile_coverage=read_profile_coverage(request) if profile else None)
+                                          profile_coverage=coverage, profile_spec=request if named else None)
             except StaleDraft:
                 return {**session.view(), "status": "draft_stale", "detail": ""}
+            except ProfileIssue as exc:
+                return {**session.view(), "status": exc.status, "detail": str(exc)}
             if not changed:
-                return {**session.view(), "status": "unchanged", "detail": ""}
+                return {**session.view(), "status": "unchanged", "detail": "",
+                        **({"profileCoverage": coverage} if coverage else {})}
         elif action == "mirror-start":
             if session.backend.mirror_mode == "none":
                 raise ValueError("Display duplication is unavailable")
@@ -535,14 +547,19 @@ def main(action, raw=None):
                 raise ValueError("Finish confirming the display settings before starting a mirror")
             request = json.loads(raw)
             targets = request.get("targets", [request.get("target")])
-            detected = session.detect()
-            if session.backend.duplication(detected):
-                raise ValueError("Stop the active duplication before selecting a new group")
             group = {"source": request["source"], "targets": targets}
-            if session.backend.mirror_mode == "native":
-                session.preview({request["source"]: {"enabled": True}}, duplication=group, mirror_action=True)
-            else:
-                session.backend.apply_window_mirror(group, detected)
+            native = session.backend.mirror_mode == "native"
+            # A direct window launch has no preview to pin its IPC endpoints.
+            scope = nullcontext() if native else pinned_endpoints(
+                {"rollback": {"endpoints": capture_endpoints(session.backend)}})
+            with scope:
+                detected = session.detect()
+                if session.backend.duplication(detected):
+                    raise ValueError("Stop the active duplication before selecting a new group")
+                if native:
+                    session.preview({request["source"]: {"enabled": True}}, duplication=group, mirror_action=True)
+                else:
+                    session.backend.apply_window_mirror(group, detected)
         elif action == "mirror-stop":
             if session.backend.mirror_mode == "none":
                 raise ValueError("Display duplication is unavailable")
@@ -580,6 +597,12 @@ def cli(*, rollback_directory=None):
             if len(sys.argv) != 3 or sys.argv[1] != "timeout":
                 raise ValueError("The staged helper only accepts its timeout transaction")
             print(json.dumps(pinned_timeout(rollback_directory, sys.argv[2])))
+        elif sys.argv[1] == "watch":
+            backend = select_backend()
+            if can_recover(backend):
+                watch(Session(backend))
+            else:
+                backend.events()
         elif sys.argv[1] == "events":
             select_backend().events()
         elif sys.argv[1] == "hypr-template":

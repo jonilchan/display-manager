@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import re
 
-from .wlr_session import WlrSessionBackend, WlrSessionReader
+from .wlr_session import WlrSessionBackend, WlrSessionReader, switch_wlr_panel
 
 
 def labwc_session():
@@ -26,5 +26,8 @@ class LabwcReader(WlrSessionReader):
 
 
 class LabwcBackend(WlrSessionBackend, LabwcReader):
+    # wlr-randr does not expose DPMS. Require evidence of physical removal.
+    require_disconnect = True
+    switch_panel = switch_wlr_panel
     profile_file = "profiles-labwc.json"
     timer_env = (*WlrSessionBackend.timer_env, "LABWC_PID", "NOCTALIA_LABWC_EDIT")

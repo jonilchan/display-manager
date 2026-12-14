@@ -75,7 +75,7 @@ request({action="retry-restore", payload={id="tx"}})
 assert(argv[3]=="view")
 """)
 
-    def test_service_passes_both_groups_to_profile_preview(self):
+    def test_service_sends_revision_and_publishes_backend_coverage(self):
         self.run_script("ui/service.luau", """
 local reply, argv, published
 noctalia={
@@ -91,7 +91,7 @@ local displays={ ["DP-found"]={serial="serial1"}, ["DP-present"]={serial="serial
 local current={ ["DP-found"]={enabled=true}, ["DP-present"]={enabled=true} }
 local function show(status, pending)
  reply({exitCode=0, stdout={status=status, capabilities={edit=true},
-   profileFile="profiles.json", detected=displays, current=current, pending=pending}})
+   profileFile="profiles.json", topologyToken="token", detected=displays, current=current, pending=pending}})
 end
 """, """
 show("ready")
@@ -103,10 +103,64 @@ reply({exitCode=0, stdout={profiles={test={
 }}, revisions={test="example"}}})
 onIpc("profile", "test")
 assert(argv[3]=="preview-profile")
-local coverage=argv[4].profileCoverage
-assert(#coverage.missing==1 and coverage.missing[1]=="DP-saved")
-assert(#coverage.unmatched==1 and coverage.unmatched[1]=="DP-present")
+assert(argv[4].profileName=="test" and argv[4].profileFile=="profiles.json")
+assert(argv[4].expected=="example" and argv[4].topologyToken=="token")
+assert(argv[4].edits==nil)
+local coverage={missing={"DP-saved"},unmatched={"DP-present"}}
 show("preview", {id="partial", remainingMs=1000, profile=true, profileCoverage=coverage})
 assert(published.reviewOnOutputs)
 assert(published.pending.profileCoverage==coverage)
+assert(published.profileMismatch=="DP-saved, DP-present")
+""")
+
+    def test_profile_forwards_manual_choice_after_backend_reports_ambiguity(self):
+        self.run_script("ui/service.luau", """
+local reply, argv, published, request
+noctalia={
+ pluginDir=function() return "/fixture" end, pluginDataDir=function() return nil end,
+ nowMs=function() return 10 end, tr=function(key) return key end,
+ notifyError=function() end, setUpdateInterval=function() end, runStream=function() return true end,
+ json={decode=function(value) return value end,encode=function(value) return value end},
+ runAsync=function(args,cb) argv=args; reply=cb; return true end,
+ state={watch=function(_,cb) request=cb end, set=function(_,value) published=value end}
+}
+""", """
+local function show(status)
+ reply({exitCode=0, stdout={status=status, capabilities={edit=true,outputToggle=true}, topologyToken="token"}})
+end
+show("ready")
+onIpc("profile","internal")
+assert(argv[3]=="preview-profile" and argv[4].profileName=="internal")
+show("choose_internal")
+assert(published.status=="choose_internal")
+request({action="profile",name="internal",internal="DSI-1"})
+assert(argv[3]=="preview-profile" and argv[4].topologyToken=="token")
+assert(argv[4].internal=="DSI-1")
+""")
+
+    def test_profile_saves_only_the_declared_vrr_control(self):
+        self.run_script("ui/service.luau", """
+local reply, argv, request
+noctalia={
+ pluginDir=function() return "/fixture" end, pluginDataDir=function() return "/fixture/data" end,
+ nowMs=function() return 10 end, tr=function(key) return key end,
+ notifyError=function() end, setUpdateInterval=function() end, runStream=function() return true end,
+ json={decode=function(value) return value end,encode=function(value) return value end},
+ runAsync=function(args,cb) argv=args; reply=cb; return true end,
+ state={watch=function(_,cb) request=cb end, set=function() end}
+}
+""", """
+for _,mode in ipairs({"activity", "toggle", "policy", "none"}) do
+ reply({exitCode=0,stdout={status="ready",capabilities={edit=true,vrrMode=mode},
+   profileFile="profiles.json",detected={DP={}},current={DP={enabled=true,vrr=true,
+     vrrPolicy="always",vrrSelector="DP",vrrOverride=true}}}})
+ reply({exitCode=0, stdout={profiles={},revisions={}}})
+ request({action="saveProfile",name="desk"})
+ local state=argv[4].profile.displays.DP.state
+ assert((state.vrr==true)==(mode=="toggle"))
+ assert((state.vrrPolicy=="always")==(mode=="policy"))
+ assert(state.vrrSelector==nil and state.vrrOverride==nil)
+ reply({exitCode=0, stdout={status="ready",profiles={},revisions={}}})
+ onIpc("refresh")
+end
 """)

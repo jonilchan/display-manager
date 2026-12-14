@@ -1,4 +1,5 @@
 """Sway output inventory and session-only display transactions over native IPC."""
+from contextlib import contextmanager
 import json
 import math
 import os
@@ -7,6 +8,7 @@ import re
 import subprocess
 
 from .interface import MirrorMode
+from .outputs import has_replacement
 from .process import command
 from .rollback_session import external_ipc
 from .state import TRANSFORMS, identity, matches, mode_value, snapshot, validate_layout
@@ -113,6 +115,8 @@ class SwayBackend:
     label = "Sway"
     ipc_client = "swaymsg"
     can_edit = True
+    can_toggle_outputs = True
+    can_edit_vrr = True
     persistent = False
     profile_file = "profiles-sway.json"
     mirror_mode: MirrorMode = "none"
@@ -135,15 +139,18 @@ class SwayBackend:
     def outputs(self):
         return normalize(self.ipc("get_outputs"))
 
-    def events(self):
+    def switch_panel(self, name, enable, detected):
+        if not CONNECTOR.fullmatch(name):
+            raise ValueError("Invalid panel connector")
+        self.run_commands([f"output {name} " + ("enable" if enable else "disable")])
+
+    @contextmanager
+    def hotplug_events(self):
         argv = [self.ipc_client, "-s", self.socket_path, "-r", "-m", "-t", "subscribe", "--", '["output"]']
         with subprocess.Popen(argv, stdout=subprocess.PIPE, text=True) as process:
             try:
-                for line in process.stdout:
-                    event = json.loads(line)
-                    if isinstance(event, dict) and isinstance(event.get("change"), str):
-                        print("outputs", flush=True)
-                if process.wait() != 0:
+                yield process.stdout
+                if process.poll() is not None and process.wait() != 0:
                     raise ValueError(f"{self.label} output subscription ended with an error")
             finally:
                 if process.poll() is None:
@@ -153,6 +160,13 @@ class SwayBackend:
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait()
+
+    def events(self):
+        with self.hotplug_events() as stream:
+            for line in stream:
+                event = json.loads(line)
+                if isinstance(event, dict) and isinstance(event.get("change"), str):
+                    print("outputs", flush=True)
 
     def prepare_layout(self, desired, group, before, edits):
         if group:
@@ -209,8 +223,7 @@ class SwayBackend:
             after = self.outputs()
             if ({name: identity(output) for name, output in after.items()} != old_ids
                     or not matches(active_changes, snapshot(after))
-                    or not any(o["enabled"] and o["powered"] for name, o in after.items()
-                               if name not in inactive_changes)):
+                    or not has_replacement(after, merged)):
                 raise ValueError(f"{self.label} could not verify an active display before disabling an output")
             self.run_commands([output_command(name, state) for name, state in inactive_changes.items()])
         return []

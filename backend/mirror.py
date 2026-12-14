@@ -1,16 +1,20 @@
 """Manage the fullscreen windows for a display duplication group."""
 
+from abc import ABC, abstractmethod
 import json
 import os
 from pathlib import Path
+import re
 import shutil
-import subprocess
 import time
 import uuid
 
 from .config_editor import atomic, read
-from .state import eligible, validate_plan
-from .rollback_session import external_ipc
+from .interface import MirrorMode
+from .outputs import enabled, usable
+from .state import validate_plan
+from .rollback_session import SessionReplaced, external_ipc
+from .verification import wait_for
 
 
 def find_mirror():
@@ -23,14 +27,35 @@ def find_mirror():
     return None
 
 
-def active_names(detected):
-    return {name for name, output in detected.items() if output.get("logical") is not None}
+class WindowMirrorBackend:
+    """Backend operations shared by adapters that own wl-mirror windows."""
+    mirror_mode: MirrorMode = "window"
+    mirror: "Mirror"
+
+    def duplication(self, detected):
+        return self.mirror.plan(detected)
+
+    def check_group(self, group, enabled):
+        return self.mirror.check(group, enabled)
+
+    def mirror_view(self, detected):
+        return self.mirror.view(detected)
+
+    def apply_window_mirror(self, group, detected):
+        self.mirror.apply(group, detected)
+
+    def stop_window_mirror(self):
+        self.mirror.stop(self.mirror.state())
 
 
-class Mirror:
+class Mirror(ABC):
+    unit_prefix: str
+    placement_error = "wl-mirror did not open on"
+
     def __init__(self, session_path, command):
         self.state_path = session_path / "mirror.json"
         self.command = command
+        self.unit_pattern = re.compile(re.escape(self.unit_prefix) + r"[0-9a-f]{32}\.service")
 
     def state(self):
         if not self.state_path.exists():
@@ -46,8 +71,12 @@ class Mirror:
         atomic(self.state_path, json.dumps(state))
 
     def running(self, unit):
+        if not isinstance(unit, str) or not self.unit_pattern.fullmatch(unit):
+            return False
         try:
             return self.command("systemctl", "--user", "is-active", unit).strip() == "active"
+        except SessionReplaced:
+            raise
         except ValueError:
             return False
 
@@ -62,8 +91,13 @@ class Mirror:
 
     def view(self, detected):
         state = self.state()
+        if state.get("status") == "starting":
+            # The session lock excludes a live launch. Recover an interrupted one.
+            self.stop(state, "ended")
+            state = {"status": "ended"}
         units = state.get("units", {})
-        active = active_names(detected)
+        # A sleeping display still owns its existing mirror window.
+        active = {name for name, output in detected.items() if enabled(output)}
         if units:
             survivors = {name: unit for name, unit in units.items()
                          if state["source"] in active and name in active and self.running(unit)}
@@ -89,21 +123,21 @@ class Mirror:
         if plan is None:
             return None
         plan = validate_plan(plan, active)
+        if plan["source"].startswith("-"):
+            raise ValueError("wl-mirror cannot safely select this source output name")
         if not find_mirror():
             raise ValueError("wl-mirror is not installed")
         if not os.environ.get("WAYLAND_DISPLAY"):
             raise ValueError("No Wayland display is available to wl-mirror")
         return plan
 
-    def positions(self, titles):
-        windows = json.loads(self.command("niri", "msg", "-j", "windows"))
-        workspaces = json.loads(self.command("niri", "msg", "-j", "workspaces"))
-        output_by_id = {item["id"]: item.get("output") for item in workspaces}
-        return {window["title"]: (window["id"], output_by_id.get(window.get("workspace_id")))
-                for window in windows if window.get("title") in titles}
+    @abstractmethod
+    def placed_targets(self, titles, moved):
+        """Return all targets confirmed in this observation."""
+        raise NotImplementedError
 
     def apply(self, plan, detected):
-        plan = self.check(plan, active_names(detected))
+        plan = self.check(plan, {name for name, output in detected.items() if usable(output)})
         if plan == self.plan(detected):
             return
         self.stop(self.state())
@@ -112,10 +146,12 @@ class Mirror:
 
     def launch(self, plan):
         binary = find_mirror()
+        if not binary:
+            raise ValueError("wl-mirror is not installed")
         tokens = {name: uuid.uuid4().hex for name in plan["targets"]}
-        units = {name: f"noctalia-display-mirror-{token}.service" for name, token in tokens.items()}
+        units = {name: f"{self.unit_prefix}{token}.service" for name, token in tokens.items()}
         titles = {name: f"Noctalia Display Manager Mirror {token}" for name, token in tokens.items()}
-        state = {"status": "running", "source": plan["source"], "units": units}
+        state = {"status": "starting", "source": plan["source"], "units": units}
         self.save(state)
         try:
             for name, unit in units.items():
@@ -123,27 +159,23 @@ class Mirror:
                     self.command, "systemd-run", "--user", "--quiet", "--collect", f"--unit={unit}",
                     "--property=Type=exec", "--property=TimeoutStopSec=3s",
                     f"--setenv=WAYLAND_DISPLAY={os.environ['WAYLAND_DISPLAY']}",
-                    f"--setenv=XDG_RUNTIME_DIR={os.environ['XDG_RUNTIME_DIR']}",
+                    f"--setenv=XDG_RUNTIME_DIR={os.environ['XDG_RUNTIME_DIR']}", "--",
                     binary, "--scaling", "fit", "--fullscreen-output", name, "--title", titles[name], plan["source"],
                 )
-            deadline = time.monotonic() + 3
-            waiting = set(units)
             moved = set()
-            while waiting and time.monotonic() < deadline:
-                positions = self.positions(titles.values())
-                for name in sorted(waiting):
-                    window_id, output = positions.get(titles[name], (None, None))
-                    if output == name:
-                        waiting.remove(name)
-                    elif output and name not in moved:
-                        self.command("niri", "msg", "action", "move-window-to-monitor", "--id", str(window_id), name)
-                        moved.add(name)
-                    if not self.running(units[name]):
+            missing = set(units)
+
+            def ready():
+                nonlocal missing
+                missing = units.keys() - self.placed_targets(titles, moved)
+                for name, unit in units.items():
+                    if not self.running(unit):
                         raise ValueError(f"wl-mirror stopped while opening on {name}")
-                if waiting:
-                    time.sleep(.10)
-            if waiting:
-                raise ValueError("wl-mirror did not open on: " + ", ".join(sorted(waiting)))
-        except (OSError, ValueError, subprocess.SubprocessError):
+                return not missing
+
+            if not wait_for(ready, attempts=30, interval=.10, deadline=time.monotonic() + 3):
+                raise ValueError(f"{self.placement_error}: " + ", ".join(sorted(missing or units)))
+            self.save({**state, "status": "running"})
+        except Exception:
             self.stop(state)
             raise

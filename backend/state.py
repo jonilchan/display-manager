@@ -1,6 +1,8 @@
 """Normalized output and layout model shared by all compositors."""
 import math
 
+from .outputs import has_layout, independent
+
 
 TRANSFORMS = dict(zip(
     ("Normal", "_90", "_180", "_270", "Flipped", "Flipped90", "Flipped180", "Flipped270"),
@@ -23,7 +25,7 @@ def snapshot(detected):
     for name, output in detected.items():
         logical = output.get("logical")
         index = output.get("current_mode")
-        if logical is None or index is None:
+        if not has_layout(output):
             result[name] = {"enabled": False}
             continue
         state = {"enabled": True, "mode": mode_value(output["modes"][index]),
@@ -56,7 +58,7 @@ def geometry_size(mode, scale, transform):
     return {field: state[field] for field in ("width", "height")}
 
 def validate_layout(states):
-    active = [(name, state) for name, state in states.items() if state["enabled"] and not state.get("mirror")]
+    active = [(name, state) for name, state in states.items() if independent(state)]
     if not active:
         raise ValueError("Keep at least one display enabled")
     for index, (name, a) in enumerate(active):

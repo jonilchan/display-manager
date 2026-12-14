@@ -77,7 +77,7 @@ noctalia msg plugin jonilchan/noctalia-display-manager:service all profile "Home
 
 Replace `"Home Office"` with the exact name of a profile saved for the current compositor. Quote names containing spaces so the shell passes a single argument.
 
-If the backend can enable and disable outputs, you can also pass `internal` (built-in display only), `external` (external displays only), or `extend` (all displays side by side). The first two presets require an internal display with an `eDP` connector.
+If the backend can enable and disable outputs, you can also pass `internal` (built-in display only), `external` (external displays only), or `extend` (all displays side by side). The first two presets automatically recognize a single `eDP-`, `LVDS-` or `DSI-` display. If detection is ambiguous, select the internal display in the panel. See [profile matching](docs/setup.md#applying-saved-profiles) for dock and connector changes.
 
 ## Compositor support
 

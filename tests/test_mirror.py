@@ -4,10 +4,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from backend.mirror import Mirror
+from backend.niri_mirror import NiriMirror
+from test_display_manager import detected
 
 
-ENABLED = {"logical": {"x": 0, "y": 0}}
+ENABLED = detected("eDP-1")
 OUTPUTS = {name: ENABLED for name in ("eDP-1", "HDMI-A-1", "DP-1")}
 GROUP = {"source": "eDP-1", "targets": ["DP-1", "HDMI-A-1"]}
 
@@ -19,7 +20,7 @@ class MirrorTest(unittest.TestCase):
         self.calls = []
         self.active = {}
         self.window_id = 40
-        self.mirror = Mirror(Path(temp.name), self.run_command)
+        self.mirror = NiriMirror(Path(temp.name), self.run_command)
         for patcher in (
             patch("backend.mirror.find_mirror", return_value="/test/wl-mirror"),
             patch.dict("os.environ", {"WAYLAND_DISPLAY": "wayland-test", "XDG_RUNTIME_DIR": temp.name}),
@@ -64,6 +65,78 @@ class MirrorTest(unittest.TestCase):
         self.mirror.apply(None, OUTPUTS)
         self.assertEqual(self.active, {})
         self.assertEqual(self.mirror.view(OUTPUTS)["status"], "idle")
+
+    def test_launch_is_not_running_until_all_targets_are_observed_together(self):
+        first, second = GROUP["targets"]
+        observations = iter([{first}, {second}, {first, second}])
+
+        def placed(*args):
+            self.assertEqual(self.mirror.state()["status"], "starting")
+            return next(observations)
+
+        with (patch.object(self.mirror, "placed_targets", side_effect=placed) as probe,
+              patch("backend.verification.time.sleep")):
+            self.mirror.apply(GROUP, OUTPUTS)
+        self.assertEqual(probe.call_count, 3)
+        self.assertEqual(self.mirror.state()["status"], "running")
+
+    def test_second_launch_failure_cleans_first_target(self):
+        def launch(*args):
+            if args[0] == "systemd-run" and self.active:
+                raise ValueError("second target failed")
+            return self.run_command(*args)
+
+        self.mirror.command = launch
+        with self.assertRaisesRegex(ValueError, "second target failed"):
+            self.mirror.apply(GROUP, OUTPUTS)
+        self.assertFalse(self.active)
+        self.assertEqual(self.mirror.state(), {"status": "idle"})
+
+    def test_abandoned_launch_ignores_unrelated_and_foreign_backend_units(self):
+        with patch("backend.verification.time.sleep"):
+            self.mirror.apply(GROUP, OUTPUTS)
+        foreign = "noctalia-umbriel-mirror-" + "a" * 32 + ".service"
+        state = self.mirror.state()
+        state["units"].update(other=foreign, unrelated="unrelated.service")
+        self.mirror.save({**state, "status": "starting"})
+        self.assertEqual(self.mirror.view(OUTPUTS)["status"], "ended")
+        self.assertFalse(self.active)
+        self.assertFalse(any(foreign in args or "unrelated.service" in args for args in self.calls))
+
+    def test_dashed_source_is_rejected_before_any_launch(self):
+        with self.assertRaisesRegex(ValueError, "source"):
+            self.mirror.apply({**GROUP, "source": "--help"}, {**OUTPUTS, "--help": ENABLED})
+        self.assertFalse(self.calls)
+
+    def test_direct_launch_pins_inventory_and_window_commands(self):
+        from backend.display_manager import main
+        from backend.niri import NiriBackend
+        from backend.rollback_session import session_pinned
+
+        backend = NiriBackend("/test/niri")
+        def start(group, detected):
+            self.assertTrue(session_pinned())
+            self.assertEqual(group, GROUP)
+            self.assertEqual(detected, OUTPUTS)
+
+        with (patch("backend.display_manager.select_backend", return_value=backend),
+              patch("backend.display_manager.capture_endpoints", return_value={"/test/niri": [1, 2, 3, 4]}),
+              patch.object(backend, "outputs", return_value=OUTPUTS),
+              patch.object(backend, "duplication", return_value=None),
+              patch.object(backend, "apply_window_mirror", side_effect=start) as apply,
+              patch.object(NiriBackend, "persistent", False)):
+            main("mirror-start", json.dumps(GROUP))
+            apply.assert_called_once()
+        self.assertFalse(session_pinned())
+
+    def test_sleep_blocks_new_mirror_without_stopping_existing_units(self):
+        asleep = {**OUTPUTS, "DP-1": {**ENABLED, "powered": False}}
+        with self.assertRaisesRegex(ValueError, "must be enabled"):
+            self.mirror.apply(GROUP, asleep)
+        self.assertFalse(self.active)
+        self.mirror.apply(GROUP, OUTPUTS)
+        self.assertEqual(self.mirror.plan(asleep), GROUP)
+        self.assertEqual(len(self.active), 2)
 
     def test_unplug_one_target_preserves_the_other_until_source_goes_away(self):
         self.mirror.apply(GROUP, OUTPUTS)
@@ -116,7 +189,7 @@ class ProfileDuplicationTest(unittest.TestCase):
             patch("backend.display_manager.capture_endpoints", return_value={"/test/socket": [1, 2, 3, 4]}),
             patch("backend.display_manager.verify_endpoints"),
             patch("backend.display_manager.command") as command,
-            patch("backend.niri.Mirror") as mirror_class,
+            patch("backend.niri.NiriMirror") as mirror_class,
             patch.object(Session, "stop_timer"),
         ):
             session = Session()
@@ -151,7 +224,7 @@ class ProfileDuplicationTest(unittest.TestCase):
             patch("backend.display_manager.capture_endpoints", return_value={"/test/socket": [1, 2, 3, 4]}),
             patch("backend.display_manager.verify_endpoints"),
             patch("backend.display_manager.command"),
-            patch("backend.niri.Mirror") as mirror_class,
+            patch("backend.niri.NiriMirror") as mirror_class,
         ):
             session = Session()
             mirror = mirror_class.return_value

@@ -8,6 +8,7 @@ import socket
 import stat
 
 from .interface import MirrorMode
+from .polling import OutputNotifications
 from .process import SocketBudget, preview_active
 from .rollback_session import session_pinned, verify_connected
 from .state import TRANSFORMS
@@ -144,14 +145,11 @@ class UmbrielBackend:
 
     def events(self):
         with self.request({"cmd": "subscribe", "events": ["outputs"]}) as (connection, stream):
-            previous = None
+            changes = OutputNotifications()
             while (event := read_reply(stream)) is not None:
                 if event.get("event") != "outputs":
                     continue
-                current = normalize(event.get("data"))
-                if current != previous:
-                    print("outputs", flush=True)
-                    previous = current
+                changes.publish(normalize(event.get("data")))
                 connection.settimeout(None)
 
     def mirror_view(self, detected):

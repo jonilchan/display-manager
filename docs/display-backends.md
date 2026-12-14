@@ -8,6 +8,34 @@ The timer runs a staged backend copy with the original compositor's endpoints an
 
 Layout profiles use per-compositor files in Noctalia's plugin data directory. `backend/profiles.py` locks updates and checks profile revisions. A profile provides input to a new preview, while adapter persistence controls the compositor's startup layout.
 
+## Capability declarations
+
+`backend/capabilities.py` resolves adapter declarations for the CLI, UI, profile matching and laptop recovery. Writable adapters opt into output switching with `can_toggle_outputs`. Recovery also requires `switch_panel`. The `vrrMode` field is `none`, `activity`, `toggle` or `policy`. The panel still checks each output for support. The legacy `vrrEdit` field indicates boolean toggle support only. Persistence depends on the current session and on the staged files during confirmation. A window-only transaction stays temporary.
+
+## Window duplication
+
+Niri and writable Umbriel use `WindowMirrorBackend` and the lifecycle in `backend/mirror.py`. Each target gets a unique title and a backend-specific systemd unit. The helper records `starting` before launch and requires all targets and services in one successful check before recording `running`. A failed or interrupted launch cleans up only matching unit names recorded for that group. A sleeping screen retains its existing window. Losing a target removes its unit, while losing the source ends the group.
+
+Niri maps workspaces to outputs and may move a misplaced window once. Umbriel checks the application ID, target, visibility and fullscreen state. Hyprland uses native layout preview and rollback independently of this window lifecycle.
+
+## Matching and verification
+
+The service sends `preview-profile` with a profile name and layout token. Saved profiles also carry the compositor-specific file name, data directory and revision. Under the session lock, `backend/matching.py` resolves the preset or saved layout against the same inventory used for preview. The original CLI form with pre-resolved edits remains available. Only explicit profile matching may follow a screen to a different connector. Rollback still requires the original connector and hardware identity.
+
+`backend/verification.py` retries read-only probes within the preview deadline. Adapters retain their native commands, acceptance checks and retry intervals. Transaction readback checks the original hardware and the requested layout. Rollback limits identity checks to restored outputs so unrelated hotplug remains possible. A failed verification never repeats a write. The service and polling readers share inventory change detection in `backend/polling.py`.
+
+## Output state and last-display protection
+
+`backend/outputs.py` classifies connected outputs. The UI receives `isInternal` and `outputStatus` on each detected output. The five states are `active`, `asleep`, `mirrored`, `incomplete` and `disabled`. Disconnected outputs disappear from inventory. Layout snapshots and saved profiles exclude these annotations.
+
+Only a screen with a current mode, positive logical dimensions, no reported power-off and no native mirror source can replace an independent screen. Preflight accepts a planned enable or unmirror. Niri, Sway, Scroll and Hyprland check live inventory before disabling the old screen. Batch backends recheck inventory after the dry run and verify the applied layout through the shared transaction. Preview, Keep and rollback use live evidence for the replacement. An existing window mirror can survive sleep even though a sleeping screen cannot start a new one.
+
+## Laptop panel recovery
+
+The Noctalia service uses `watch`. The standalone `events` entry remains observational. Only writable adapters implementing `switch_panel(name, enable, detected)` participate. All others use their existing event streams. Sway, Scroll and Umbriel expose a subscription descriptor via `hotplug_events()`. Data on it triggers a fresh inventory. Periodic reads cover Niri, Hyprland, Labwc, lid changes and resume.
+
+`backend/hotplug.py` pins endpoints for the lifetime of the watcher, serializes checks with preview and rollback, and defers to pending transactions. It keeps the disconnected display identity and verified panel layout in memory. A replacement screen must be active before disabling the recovered panel. Each adapter owns its runtime command and admission checks. Labwc and Umbriel share a dry run and repeat the inventory and Kanshi checks before applying. No recovery path calls persistence.
+
 ## Adding an adapter
 
 - Register explicit session detection and a stable session key. An unrecognized session must fail closed; do not use only the presence of a CLI binary. Keep the existing keys and profile filenames when adding other adapters.

@@ -2,6 +2,37 @@
 
 See [local compositor testing](local-compositor-testing.md) for smoke test commands and [compositor support](../README.md#compositor-support) for the features available on each backend.
 
+## Niri hotplug replay and physical verification on 2026-12-14
+
+- All 208 tests passed with Luau and local Unix sockets. All six UI modules compiled and the English and Simplified Chinese translation keys matched.
+- An isolated Unix socket simulated Niri output state for the CLI and watcher. Starting with both outputs enabled, the external-only profile preview and session confirmation disabled eDP-1. Removing HDMI-A-1 triggered On within one polling interval (about two seconds). Returning the same monitor triggered Off. After another disconnect and a manual panel position change, reconnect left the panel enabled. Closing the watch pipe stopped the process.
+- Explicit restore passed. With systemd commands stubbed, the staged timeout command ran after 15 seconds and restored the panel position while preserving an independent HDMI position change. The test KDL file stayed unchanged. Actual timer activation remains unverified for this build.
+- Read-only desktop inspection on Niri 26.04 and Noctalia 5.7.0 found the development plugin enabled and its watcher running. Native IPC and the adapter agreed on HDMI-A-1 at 1920 × 1080 @ 60 Hz (0, 0) and eDP-1 at 1920 × 1200 @ 60.001 Hz (1920, 0), both at scale 1.
+- On the same laptop with the lid open and only HDMI-A-1 enabled, the user confirmed that unplugging HDMI lit the internal panel and reconnecting the same monitor turned the panel off again. After reconnection, `niri msg -j outputs` reported HDMI-A-1 at 1920 × 1080 @ 60 Hz (0, 0), scale 1, and null current mode and logical geometry for eDP-1. No IPC sample or timing was captured during disconnection.
+- No disposable VM was available. Nested checks and physical rollback remain open for this build.
+
+## Window duplication and adapter capabilities on 2026-12-14
+
+All 208 tests passed with Luau and local Unix sockets. Plugin lint passed. Fixtures covered the nine backend capability combinations, VRR profile serialization, pinned direct window launches, interrupted startup, partial multi-target failure and cleanup isolated by unit prefix. Mock Niri workspace readback and Umbriel window readback exercised their separate placement checks.
+
+No nested or physical testing ran for this change. In separate disposable sessions on Niri 26.04 and Umbriel 1.0.0 nightly, use a source and two targets. Record the actual compositor and wl-mirror versions, connector types, window inventory and user units before launch, after successful placement, after one target disconnects and after stopping. Repeat with a failed second target. Verify Hyprland 0.57.2 native duplication and its timed rollback separately.
+
+## Profile matching and IPC verification on 2026-12-14
+
+All 198 tests passed with Luau and local Unix sockets. Plugin lint passed. Fixtures covered connector swaps, ambiguous serials, duplication remapping, partial coverage, stale revisions, profile preview and restore, delayed IPC results, session replacement, preview deadlines and independent mirror cleanup after a failed layout restore.
+
+No nested or physical session ran for this change. In a disposable session, save a layout with the internal panel and an external display. Move the external display to another connector and inspect both the proposed mapping and native readback after preview and timer rollback. Repeat with two identical displays lacking unique serials. Check that no ambiguous cross-port move occurs and that the original profile remains unchanged.
+
+## Output state and laptop recovery on 2026-12-14
+
+All 184 automated tests passed with Luau and local Unix sockets available. Plugin lint passed.
+
+- Output fixtures cover internal connector selection in Luau, missing mode data, sleeping and mirrored replacements, deferred enablement, rollback with a sleeping original screen, and sleep during a dry run. In a disposable hardware session, repeat an output switch with a sleeping replacement, then wake it and check preview and timer rollback independently.
+- Fixtures exercise Niri IPC and delayed readback, Hyprland version and managed enrollment, Sway and Scroll power state and commands, and Umbriel and Labwc dry runs. Shared cases cover lid reopening, lock hints, Kanshi, pending previews, independent edits and a second disconnect during restoration.
+- Physical observation before the patch on Niri 26.04 with HDMI-A-1 and eDP-1 showed a logged HDMI disconnect and no panel activation on lid open. After manual On, Niri reported eDP-1 at 1920 × 1200 @ 60.001 Hz and the user confirmed a lit panel.
+- The open-lid Niri hardware result is recorded above. Nested checks and hardware tests on other compositors remain open. Target the versions from the VM retest below (Niri 26.04, Hyprland 0.57.2, Sway 1.12, Scroll package 1.12.22, Labwc 0.20.2 and Umbriel 1.0.0 nightly). Record the actual versions and native output inventories for each run.
+- Check external-only unplug, closed-lid unplug followed by resume and open, and same-monitor reconnect. Read back modes using `niri msg outputs`, `hyprctl -j monitors all`, `swaymsg -t get_outputs`, `scrollmsg -t get_outputs`, Umbriel outputs IPC or `wlr-randr --json` as appropriate. Verify unchanged configuration. Repeat with a manual panel edit and during a timed preview to check ownership and rollback.
+
 ## Regression suite on 2026-12-10
 
 All 150 automated tests passed with Luau 0.749 on PATH and local Unix sockets available.

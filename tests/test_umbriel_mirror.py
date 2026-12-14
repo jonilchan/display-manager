@@ -3,9 +3,10 @@ import unittest
 from unittest.mock import patch
 
 from backend.umbriel_mirror import APP_ID, UmbrielMirror
+from test_display_manager import detected
 
 
-OUTPUTS = {name: {"logical": {}} for name in ("eDP-1", "DP-1", "HDMI-A-1")}
+OUTPUTS = {name: detected(name) for name in ("eDP-1", "DP-1", "HDMI-A-1")}
 GROUP = {"source": "eDP-1", "targets": ["DP-1", "HDMI-A-1"]}
 
 
@@ -25,7 +26,6 @@ class UmbrielMirrorTest(unittest.TestCase):
         self.mirror.save({"status": "idle"})
         for mock in (
             patch("backend.mirror.find_mirror", return_value="/test/wl-mirror"),
-            patch("backend.umbriel_mirror.find_mirror", return_value="/test/wl-mirror"),
             patch.dict("os.environ", {"WAYLAND_DISPLAY": "wayland-3", "XDG_RUNTIME_DIR": "/fixture"}),
         ):
             mock.start()
@@ -60,8 +60,8 @@ class UmbrielMirrorTest(unittest.TestCase):
     def test_unverified_window_fails_and_stops_all_spawned_units(self):
         for changed in ({"fullscreen": False}, {"visible": False}, {"app_id": "lookalike"}, {"output": "eDP-1"}):
             with (self.subTest(changed=changed),
-                  patch("backend.umbriel_mirror.time.monotonic", side_effect=[0, 0, 4]),
-                  patch("backend.umbriel_mirror.time.sleep")):
+                  patch("backend.mirror.time.monotonic", side_effect=[0, 0, 4]),
+                  patch("backend.mirror.time.sleep")):
                 self.mirror.windows = lambda: [{**window, **changed} for window in self.units.values()]
                 with self.assertRaisesRegex(ValueError, "did not open visibly"):
                     self.mirror.apply(GROUP, OUTPUTS)
