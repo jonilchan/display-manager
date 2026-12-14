@@ -19,6 +19,7 @@ Inspect and arrange Wayland displays from Noctalia. On backends that allow editi
 - Noctalia 5 with plugin API 43 or newer in a supported Wayland session.
 - `python3` 3.10 or newer for the display backend. Umbriel configuration saves require Python 3.11 or newer.
 - `systemd-run` and `systemctl` with a running systemd user manager for preview rollback.
+- `loginctl` for session lock detection during [laptop panel recovery](docs/setup.md#laptop-panel-recovery). The service uses `sh` and `sleep` to restart the watcher, and the panel uses `rmdir` for cleanup.
 - Pillow for the draggable arrangement canvas (`python3-pillow` on Fedora).
 - `wl-mirror` 0.18 or newer to duplicate a display on Niri or Umbriel.
 
