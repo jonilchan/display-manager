@@ -77,7 +77,7 @@ class ConfigTest(unittest.TestCase):
         config = Config(self.root)
         self.state["DP-1"]["scale"] = 1.25
         updates, approvals = config.plan(self.state, self.device)
-        self.assertEqual(approvals, [])
+        self.assertEqual(approvals, [f'{self.display} · DP-1 → "Example Panel DP-1"'])
         self.assertEqual(list(updates), [self.display])
         self.assertIn("scale 1.25 // Scale comment", updates[self.display])
         self.assertIn("focus-at-startup", updates[self.display])
@@ -120,7 +120,7 @@ class ConfigTest(unittest.TestCase):
         self.display.write_text("// Empty\n")
         updates, approvals = Config(self.root).plan(self.state, self.device)
         self.assertIn(self.root, updates)
-        self.assertEqual(approvals, [str(self.root)])
+        self.assertEqual(approvals, [f'{self.root} · DP-1 → "Example Panel DP-1"'])
 
 
 class TransactionTest(unittest.TestCase):

@@ -57,6 +57,6 @@ class NiriVrrSafetyTest(unittest.TestCase):
             path = Path(directory) / "config.kdl"
             path.write_text('output "DP-1" {\n    variable-refresh-rate on-demand=true\n}\n')
             updates, approvals = Config(path).plan({"DP-1": stored}, detected)
-            self.assertEqual(approvals, [])
+            self.assertEqual(approvals, [f'{path} · DP-1 → "Vendor Display 1"'])
             self.assertIn("variable-refresh-rate on-demand=true", updates[path])
             self.assertIn("scale 1.25", updates[path])

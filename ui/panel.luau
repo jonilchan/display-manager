@@ -314,7 +314,7 @@ local function startCanvas()
   local runtime = noctalia.getenv("XDG_RUNTIME_DIR")
   if not runtime then canvasError = true; return end
   local token = tostring(noctalia.nowMs()) .. "-" .. tostring(math.random(10000, 99999))
-  local directory = runtime .. "/ndm-" .. token
+  local directory = runtime .. "/dm-" .. token
   canvasProbe = token
   local helper = noctalia.pluginDir() .. "/backend/canvas.py"
   if not noctalia.runAsync({ "python3", helper, "--probe" }, function(result)
@@ -830,7 +830,9 @@ render = function()
         muted(string.format("%s · %s× · X %d · Y %d", state.mode, state.scale, state.x, state.y)) }))
     end
     if #(pending.approvals or {}) > 0 then
-      table.insert(children, card({ label(tr("append_to")), muted(table.concat(pending.approvals, "\n")),
+      table.insert(children, card({ label(tr("append_to")), ui.label({
+        text = table.concat(pending.approvals, "\n"), color = "on_surface_variant",
+        fontSize = 12, maxLines = 4 * #pending.approvals }),
         field(tr("allow_additions"), ui.toggle({ checked = approved, enabled = not busy,
           onChange = function(value) approved = value == "true"; render() end })) }))
     end

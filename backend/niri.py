@@ -286,7 +286,14 @@ class NiriBackend(WindowMirrorBackend):
         config = Config(root)
         if fingerprints(config) != pending["files"]:
             raise ValueError("Configuration changed during preview")
-        updates, approvals = config.plan(persistent_edits(pending["persisted"], pending["before"]), self.outputs())
+
+        def verified_outputs():
+            detected = self.outputs()
+            if {name: identity(output) for name, output in detected.items()} != pending["identities"]:
+                raise ValueError("Niri displays changed during save")
+            return detected
+
+        updates, approvals = config.plan(persistent_edits(pending["persisted"], pending["before"]), verified_outputs())
         if approvals != pending["approvals"]:
             raise ValueError("Configuration destination changed")
 
@@ -300,6 +307,7 @@ class NiriBackend(WindowMirrorBackend):
                 nonlocal after
                 if journal_path(pid, root) is None:
                     raise ValueError("The active Niri configuration path changed before writing")
+                verified_outputs()
                 record(writes)
                 # Config.commit records the backups immediately before replacing the KDL.
                 # Older Niri watchers may report success before the last directory fsync.
@@ -312,7 +320,7 @@ class NiriBackend(WindowMirrorBackend):
             confirm_reload(stream, pid, root, after)
             expected = {str(path): hashlib.sha256(updates.get(path, original).encode()).hexdigest()
                         for path, original in config.sources.items()}
-            if fingerprints(Config(root)) != expected or not matches(pending["desired"], snapshot(self.outputs())):
+            if fingerprints(Config(root)) != expected or not matches(pending["desired"], snapshot(verified_outputs())):
                 raise ValueError("The reloaded configuration differs from the preview")
         return changed
 

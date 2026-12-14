@@ -9,6 +9,9 @@ import tempfile
 
 import subprocess
 
+from .identity import identifiable
+from .outputs import internal
+
 
 TOKEN = re.compile(r'//[^\r\n]*|/\*|/-|\\[ \t]*(?://[^\r\n]*)?\r?\n|(?:r?\#+|r)(?=")|"""|"(?:\\[\s\S]|[^"\\])*"|[\r\n;{}()=]|[^\S\r\n]+|[^\s;{}()="\\/]+', re.MULTILINE)
 
@@ -152,18 +155,25 @@ class Config:
                     raise ValueError(f"Unsupported output block in {path}")
                 self.outputs.append((string(node.head[1][0]), path, node))
 
-    def matches(self, name, output, detected):
-        identity = [output.get(key) for key in ("make", "model", "serial")]
-        edid = " ".join(identity) if all(identity) else None
-        matches = [entry for entry in self.outputs if entry[0].casefold() == name.casefold()
-                   or edid and entry[0].casefold() == edid.casefold()]
-        if (len(matches) > 1 or
-            any(key.casefold() != name.casefold() for key, _, _ in matches)
-            and sum(all(o.get(key) == value for key, value in zip(("make", "model", "serial"), identity))
-                    for o in detected.values()) > 1):
+    @staticmethod
+    def selector(output):
+        # Niri renders missing IPC fields as "Unknown" in the native selector.
+        return " ".join(output.get(key) or "Unknown" for key in ("make", "model", "serial"))
+
+    def binding(self, name, detected):
+        output = detected[name]
+        selector = self.selector(output)
+        matches = [entry for entry in self.outputs
+                   if entry[0].casefold() in (name.casefold(), selector.casefold())]
+        unique = sum(self.selector(other).casefold() == selector.casefold()
+                     for other in detected.values()) == 1
+        by_device = any(key.casefold() != name.casefold() for key, _, _ in matches)
+        if len(matches) > 1 or (by_device and not unique):
             paths = ", ".join(str(item[1]) for item in matches)
             raise ValueError(f"Ambiguous output block for {name}: {paths}")
-        return matches
+        # An existing hardware rule is already scoped. Never widen it to a port.
+        bind = unique and not internal(name) and identifiable(output) and selector.isprintable()
+        return matches, selector if bind else name
 
     def plan(self, states, detected):
         edits = {}
@@ -173,14 +183,22 @@ class Config:
         appended = {}
         for name, state in states.items():
             properties = settings(state)
-            matches = self.matches(name, detected[name], detected)
+            matches, selector = self.binding(name, detected)
+            quoted = json.dumps(selector, ensure_ascii=False)
+            if selector != name and (not matches or matches[0][0].casefold() == name.casefold()):
+                destination = matches[0][1] if matches else target
+                approvals.add(f"{destination} · {name} → {quoted}")
             if not matches:
-                approvals.add(str(target))
+                if selector == name:
+                    approvals.add(str(target))
                 lines = "\n".join("    " + value for value in properties.values() if value)
-                appended.setdefault(target, []).append(f'output {json.dumps(name, ensure_ascii=False)} {{\n{lines}\n}}\n')
+                appended.setdefault(target, []).append(f'output {quoted} {{\n{lines}\n}}\n')
                 continue
-            _, path, node = matches[0]
+            key, path, node = matches[0]
             changes = edits.setdefault(path, [])
+            if selector != name and key.casefold() == name.casefold():
+                _, start, end = node.head[1]
+                changes.append((start, end, quoted))
             for child in node.children:
                 keys = [key for key in properties if named(child, key)]
                 if keys:

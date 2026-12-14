@@ -5,10 +5,11 @@ from pathlib import Path
 import subprocess
 import sys
 
+from .identity import identifiable, identity
 from .polling import watch_inventory
 from .outputs import enabled, internal, usable
 from .rollback_session import SessionReplaced, capture_endpoints, pinned_endpoints
-from .state import identity, snapshot
+from .state import snapshot
 from .verification import wait_for
 from .wlr_session import kanshi_running
 
@@ -64,7 +65,8 @@ class Hotplug:
                 self.rescued = None
             elif not external:
                 return outputs
-            elif not any(self.external.get(n) == device for n, device in external.items()):
+            elif not any(identifiable(outputs[n]) and self.external.get(n) == device
+                         for n, device in external.items()):
                 self.rescued = None
             else:
                 if locked() or kanshi_running():

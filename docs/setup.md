@@ -2,6 +2,12 @@
 
 Install the plugin from the [README](../README.md) first. Start Noctalia inside the target Wayland session so the plugin and rollback timer use that compositor. Set the opt-in environment variables for the process that launches Noctalia. Setting them in a terminal after Noctalia has started does not enable editing.
 
+## Upgrading from the development plugin
+
+Finish any pending preview and stop duplication before disabling the old plugin. Enable `jonilchan/display-manager` and update bar entries, shortcuts and IPC bindings. The new plugin ID has its own data directory. Recreate saved profiles there or copy the profile files while both services are stopped.
+
+For Hyprland, back up the old generated file and replace its Lua import with the one below. Generate a fresh file and review the output rules before reloading. For Umbriel, back up the dedicated include and update its first line to the marker below. Keep the include path and environment variable in sync. The plugin will not rewrite files with an unrecognized header.
+
 ## Choosing an internal display
 
 The internal-only and external-only presets recognize `eDP-`, `LVDS-` and `DSI-` connectors. If none or several match, choose the internal display in the panel. Automatic recovery requires exactly one recognized panel. Wake sleeping displays before switching layouts. A sleeping, mirrored or incompletely reported output cannot serve as the last independent screen.
@@ -10,7 +16,7 @@ The internal-only and external-only presets recognize `eDP-`, `LVDS-` and `DSI-`
 
 Profiles belong to the compositor where you saved them. When you preview a saved profile, the plugin checks its revision and the current layout. If either has changed, review the refreshed information and try again.
 
-A matching display on the saved connector keeps its settings. A display can move to another connector when the make, model and usable serial number together identify exactly one saved display and one connected display. Missing, placeholder and repeated serials cannot identify a move. Two indistinguishable screens swapped between the same ports retain the settings for those ports.
+The plugin requires a known make and model to match a saved display, even on its original connector. A matching display on the saved connector keeps its settings. A display can move to another connector when the make, model and usable serial number together identify exactly one saved display and one connected display. Missing, placeholder and repeated serials cannot identify a move. Two indistinguishable screens swapped between the same ports retain the settings for those ports.
 
 The confirmation lists missing displays and connected displays outside the profile. The latter keep their current settings. If no display matches or a duplication group is incomplete, the plugin skips the preview. Moving a display does not rewrite the saved profile or change the connector required for automatic laptop panel recovery.
 
@@ -26,7 +32,7 @@ The running plugin service checks outputs every two seconds and after supported 
 - Umbriel and Labwc require their editing opt-ins below. Labwc also requires an observed external disconnect because its output protocol lacks a separate power flag.
 - Mango, dwl, KDE and read-only sessions do not run recovery.
 
-If the service saw an external-only layout before unplugging, it switches the recovered panel off once the same external display is active again on its original connector. It leaves the panel on if you change its layout, restart the service or plug in a different monitor. A service started after unplugging cannot identify the previous monitor.
+If the service saw an external-only layout before unplugging, it switches the recovered panel off once an external display with the same reported identity, including a known make and model, is active again on its original connector. It leaves the panel on if you change its layout, restart the service or plug in a different monitor. A service started after unplugging cannot identify the previous monitor.
 
 Pending previews, sleeping or mirrored outputs, a reported session lock and a running same-user Kanshi instance defer changes. A closed ACPI lid delays panel activation until reopening. With no ACPI lid sensor the service assumes the lid is open. Lock detection relies on the locker updating logind’s `LockedHint` and on `loginctl` being available. No DPMS command is issued.
 
@@ -36,11 +42,17 @@ Use Niri 25.11 or newer. Noctalia needs `NIRI_SOCKET` from the session. If Niri 
 
 The plugin can save to KDL only when it can verify that the connected Niri process is using that configuration and observe a successful reload. It checks the process's configuration log via `journalctl`; if the journal or active-path evidence is unavailable, the panel offers **Keep for this session** instead. A session-only preview does not write KDL. If a verified save needs a new block, the panel shows the destination and asks for approval. The panel shows whether VRR is currently active; it does not change the Niri VRR policy. Use Niri’s configuration to select always-on or on-demand VRR.
 
+### Saving external monitor settings
+
+When saving a change to an external monitor, check the proposed file and binding in the confirmation. For example, `HDMI-A-1 → "Vendor Panel 1234"` means that Niri will use the monitor name on any port. Approving a port rule migration assigns the entire existing block, including custom settings, to the **currently connected** monitor. If the block belongs to your previous display, reconnect that display before migrating it. Only edited outputs are considered. Opening the panel or reconnecting a cable leaves KDL untouched. The plugin backs up changed files alongside the originals.
+
+Niri uses `Unknown` for an absent serial. Approving such a binding lets other monitors with the same make, model and missing serial share the rule on any port. This differs from saved profile matching. Built-in panels, missing make or model, and indistinguishable connected displays keep port rules, which can still affect replacements. Conflicting hardware and port rules or an existing hardware rule matching several displays need manual review before saving.
+
 Optional keybind:
 
 ```kdl
 binds {
-    Mod+Shift+M { spawn "noctalia" "msg" "panel-toggle" "jonilchan/noctalia-display-manager:panel"; }
+    Mod+Shift+M { spawn "noctalia" "msg" "panel-toggle" "jonilchan/display-manager:panel"; }
 }
 ```
 
@@ -51,21 +63,21 @@ Use Hyprland 0.57.2 with a Lua configuration. Start Noctalia inside Hyprland so 
 ```sh
 (
     set -o noclobber
-    python3 /path/to/noctalia-display-manager/display_manager.py hypr-template eDP-1 DP-1 \
-        > "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/noctalia-displays.lua"
+    python3 /path/to/display-manager/display_manager.py hypr-template eDP-1 DP-1 \
+        > "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/display-manager.lua"
 )
 ```
 
-Add `require("noctalia-displays")` at the end of your main Hyprland Lua configuration, then run `hyprctl reload`. Give the generated file sole control of the enrolled connectors by removing any other rules that specifically target them. Keep connectors with custom settings such as HDR, ICC or per-output VRR outside the managed file. The plugin reads and writes the generated file and leaves the main Lua configuration under your control.
+Add `require("display-manager")` at the end of your main Hyprland Lua configuration, then run `hyprctl reload`. Give the generated file sole control of the enrolled connectors by removing any other rules that specifically target them. Keep connectors with custom settings such as HDR, ICC or per-output VRR outside the managed file. The plugin reads and writes the generated file and leaves the main Lua configuration under your control.
 
 ## Use Umbriel displays
 
 Run Noctalia inside the Umbriel session. Output inventory is read-only by default. To enable edits, install `wlr-randr` and start Noctalia with `NOCTALIA_UMBRIEL_EDIT=1`. Editing requires the standard Umbriel IPC socket for the named `WAYLAND_DISPLAY` in `XDG_RUNTIME_DIR`. Wake sleeping displays before changing the layout. Without a managed include, **Keep for this session** applies only to the running compositor.
 
-For persistence, with Python 3.11 or newer, create a new dedicated `noctalia-displays.toml` containing the following first line:
+For persistence, with Python 3.11 or newer, create a new dedicated `display-manager.toml` containing the following first line:
 
 ```toml
-# Managed by Noctalia Display Manager (Umbriel)
+# Managed by Display Manager (Umbriel)
 ```
 
 List it in the active Umbriel configuration's `[include.optional]` files and set `NOCTALIA_UMBRIEL_MANAGED_FILE` to its absolute path before starting Noctalia. Keep other output rules for the managed connectors out of higher-priority files and runtime overrides. The plugin validates the candidate, backs up the designated include and replaces only that file after confirmation. If Umbriel does not read the expected settings back, the plugin restores the file and attempts to restore the live layout. It never rewrites the main config.

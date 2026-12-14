@@ -150,7 +150,7 @@ class Mirror(ABC):
             raise ValueError("wl-mirror is not installed")
         tokens = {name: uuid.uuid4().hex for name in plan["targets"]}
         units = {name: f"{self.unit_prefix}{token}.service" for name, token in tokens.items()}
-        titles = {name: f"Noctalia Display Manager Mirror {token}" for name, token in tokens.items()}
+        titles = {name: f"Display Manager Mirror {token}" for name, token in tokens.items()}
         state = {"status": "starting", "source": plan["source"], "units": units}
         self.save(state)
         try:

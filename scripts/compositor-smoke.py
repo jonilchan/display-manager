@@ -77,10 +77,10 @@ def launch_command(name, root, env):
     if name == "hyprland":
         folder = config / "hypr"
         folder.mkdir()
-        (folder / "noctalia-displays.lua").touch()
+        (folder / "display-manager.lua").touch()
         lua = folder / "hyprland.lua"
         lua.write_text('hl.config({debug = {enable_stdout_logs = true}})\n'
-                       'require("noctalia-displays")\n')
+                       'require("display-manager")\n')
         return ["Hyprland", "--config", str(lua)]
     if name == "mango":
         (config / "mango").mkdir()
@@ -158,7 +158,7 @@ def verify(name, env, view, count, require_preview, *, enroll_hyprland=False):
         view = json.loads(run((*CLI, "view"), env))
     require(view["capabilities"]["edit"], "Backend did not enable editing")
     if name == "hyprland" and enroll_hyprland:
-        managed = Path(env["XDG_CONFIG_HOME"]) / "hypr" / "noctalia-displays.lua"
+        managed = Path(env["XDG_CONFIG_HOME"]) / "hypr" / "display-manager.lua"
         managed.write_text(run((*CLI, "hypr-template"), env))
         run(("hyprctl", "reload"), env)
         view = json.loads(run((*CLI, "view"), env))
@@ -271,7 +271,7 @@ def main():
         require(view["compositor"] == name, f"Expected {name}, got {view['compositor']}")
         verify(name, client, view, args.outputs or 1, args.require_preview)
         return 0
-    root = Path(tempfile.mkdtemp(prefix="ndm-", dir="/tmp"))
+    root = Path(tempfile.mkdtemp(prefix="dm-", dir="/tmp"))
     runtime = root / "run"
     runtime.mkdir(mode=0o700)
     env = {key: value for key, value in os.environ.items()

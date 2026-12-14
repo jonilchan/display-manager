@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from backend.config_editor import Config
 from backend.niri import NiriBackend, fingerprints
 from backend.niri_config_evidence import ConfigStream, config_events, confirm_reload, journal_path
-from backend.state import save_values, snapshot
+from backend.state import identity, save_values, snapshot
 from test_display_manager import detected
 
 
@@ -20,7 +20,7 @@ class PersistenceTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name) / "config.kdl"
-        self.source = 'output "DP-1" { position x=0 y=0; }\n'
+        self.source = 'output "Example Panel DP-1" { position x=0 y=0; }\n'
         self.root.write_text(self.source)
         self.niri = NiriBackend("/test/niri.sock")
         self.before = {"DP-1": detected("DP-1", 0)}
@@ -28,6 +28,7 @@ class PersistenceTest(unittest.TestCase):
         before, desired = snapshot(self.before), snapshot(self.after)
         persisted = {"DP-1": save_values(desired["DP-1"], before["DP-1"], self.before["DP-1"])}
         self.pending = {"id": "test", "changed": ["DP-1"], "desired": desired, "before": before, "persisted": persisted,
+                        "identities": {"DP-1": identity(self.before["DP-1"])},
                         "approvals": [], "files": fingerprints(Config(self.root))}
         self.record = Mock()
 
@@ -48,6 +49,26 @@ class PersistenceTest(unittest.TestCase):
     def events(self, path):
         self.assertEqual(path, self.niri.session_key)
         yield 12345, "fixture events"
+
+    def test_same_port_replacement_before_write_or_after_reload(self):
+        replacement = {"DP-1": dict(self.after["DP-1"], model="Other")}
+        for reads in ([self.after, replacement], [self.after, self.after, replacement]):
+            self.root.write_text(self.source)
+            self.record.reset_mock()
+            with (self.subTest(reads=len(reads)),
+                  patch("backend.niri.root_config", return_value=self.root),
+                  patch("backend.niri.config_events", self.events),
+                  patch("backend.niri.journal_path", return_value=1),
+                  patch("backend.niri.reload_current"),
+                  patch("backend.niri.confirm_reload"),
+                  patch.object(self.niri, "outputs", side_effect=reads)):
+                with self.assertRaisesRegex(ValueError, "displays changed"):
+                    self.niri.persist(self.pending, self.record)
+                if len(reads) == 2:
+                    self.record.assert_not_called()
+                    self.assertEqual(self.root.read_text(), self.source)
+                else:
+                    self.record.assert_called_once()
 
     def test_active_path_is_rechecked_before_commit(self):
         with (patch("backend.niri.root_config", return_value=self.root),
@@ -125,6 +146,14 @@ class ProofTest(unittest.TestCase):
                 self.assertIn("--boot", argv)
                 self.assertIn(f"_PID={os.getpid()}", argv)
                 self.assertIn(f"_UID={os.getuid()}", argv)
+                entry = json.loads(record(current).stdout)
+                encoded = list(entry["MESSAGE"].encode())
+                for message, expected in ((encoded, mono), (encoded + [255], None),
+                                          ([256], None), (["one", "two"], None)):
+                    with self.subTest(expected=expected):
+                        entry["MESSAGE"] = message
+                        query.return_value = CompletedProcess([], 0, json.dumps(entry), "")
+                        self.assertEqual(journal_path(os.getpid(), current), expected)
                 query.return_value = record(other)
                 self.assertIsNone(journal_path(os.getpid(), current))
                 query.return_value = record(current, stamp=0, real_stamp=0)

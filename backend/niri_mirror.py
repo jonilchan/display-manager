@@ -5,7 +5,7 @@ from .mirror import Mirror
 
 
 class NiriMirror(Mirror):
-    unit_prefix = "noctalia-display-mirror-"
+    unit_prefix = "display-manager-mirror-"
 
     def placed_targets(self, titles, moved):
         windows = json.loads(self.command("niri", "msg", "-j", "windows"))

@@ -17,7 +17,7 @@ from .state import validate_plan
 VERSION = "0.57.2"
 TRANSFORMS = ("Normal", "_90", "_180", "_270", "Flipped", "Flipped90", "Flipped180", "Flipped270")
 RULE_TRANSFORMS = ("normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270")
-HEADER = "-- Noctalia Display Manager v1\n"
+HEADER = "-- Display Manager v1\n"
 MODE = re.compile(r"(\d+)x(\d+)@(\d+(?:\.\d+)?)(?:Hz)?$")
 NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
@@ -118,8 +118,8 @@ def render(states):
     data = json.dumps(states, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
     token = hashlib.sha256(data.encode()).hexdigest()
     rendered = [HEADER.rstrip(), "-- " + data,
-                'noctalia_display_config_path = debug.getinfo(1, "S").source:sub(2)',
-                f'noctalia_display_config_token = "{token}"']
+                'display_manager_config_path = debug.getinfo(1, "S").source:sub(2)',
+                f'display_manager_config_token = "{token}"']
     ordered = sorted(states, key=lambda name: (not states[name]["enabled"], bool(states[name].get("mirror")), name))
     rendered.extend(rule(name, states[name]) for name in ordered)
     return "\n".join(rendered) + "\n", token
@@ -129,7 +129,7 @@ class Hyprland:
     def __init__(self, instance):
         self.instance = instance
         config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-        self.path = (config / "hypr/noctalia-displays.lua").absolute()
+        self.path = (config / "hypr/display-manager.lua").absolute()
 
     def request(self, request):
         return ipc(self.instance / ".socket.sock", request)
@@ -176,7 +176,7 @@ class Hyprland:
         return states, text
 
     def loaded_config(self):
-        return self.request('/repl return tostring(noctalia_display_config_path) .. "\\n" .. tostring(noctalia_display_config_token)')
+        return self.request('/repl return tostring(display_manager_config_path) .. "\\n" .. tostring(display_manager_config_token)')
 
     def errors(self):
         return [message for message in json.loads(self.request("j/configerrors")) if message.strip()]

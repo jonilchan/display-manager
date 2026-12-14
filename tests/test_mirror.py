@@ -95,7 +95,7 @@ class MirrorTest(unittest.TestCase):
     def test_abandoned_launch_ignores_unrelated_and_foreign_backend_units(self):
         with patch("backend.verification.time.sleep"):
             self.mirror.apply(GROUP, OUTPUTS)
-        foreign = "noctalia-umbriel-mirror-" + "a" * 32 + ".service"
+        foreign = "display-manager-umbriel-mirror-" + "a" * 32 + ".service"
         state = self.mirror.state()
         state["units"].update(other=foreign, unrelated="unrelated.service")
         self.mirror.save({**state, "status": "starting"})

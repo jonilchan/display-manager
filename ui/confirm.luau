@@ -71,8 +71,8 @@ render = function(now)
     end
   end
   if #paths > 0 then
-    table.insert(children, ui.label({ text = tr("append_to"), fontWeight = "semibold" }))
-    table.insert(children, ui.label({ text = table.concat(paths, "\n"), maxLines = 4, color = "on_surface_variant" }))
+    table.insert(children, ui.label({ text = tr("append_to"), maxLines = 4, fontWeight = "semibold" }))
+    table.insert(children, ui.label({ text = table.concat(paths, "\n"), maxLines = 4 * #paths, color = "on_surface_variant" }))
     table.insert(children, ui.row({ gap = 8, align = "center" }, {
       ui.label({ text = tr("allow_additions"), flexGrow = 1 }),
       ui.toggle({ key = "approve-paths", checked = approved, enabled = ready, onChange = setApproved }),

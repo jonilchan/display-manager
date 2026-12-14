@@ -39,6 +39,19 @@ class MatchingTest(unittest.TestCase):
                 self.assertEqual(match_connectors(entries, {"new": screen("new", serial)}), {})
                 self.assertEqual(match_connectors(entries, {"old": screen("old", serial)}), {"old": "old"})
 
+    def test_connector_alone_or_changed_model_cannot_match(self):
+        for model in (None, "Unknown", "n/a", "Different"):
+            saved = entry("DP-1", None)
+            if model != "Different":
+                saved["model"] = model
+            live = dict(screen("DP-1", None), model=model)
+            self.assertEqual(match_connectors({"a": saved}, {"DP-1": live}), {})
+
+    def test_serial_without_manufacturer_cannot_move(self):
+        saved = dict(entry("old", "abc"), make=None)
+        live = dict(screen("new", "abc"), make=None)
+        self.assertEqual(match_connectors({"a": saved}, {"new": live}), {})
+
     def test_duplicate_serial_cannot_steal_exact_connector_in_either_order(self):
         entries = {"a": entry("DP-1", "same"), "b": entry("DP-2", "same")}
         live = {"DP-2": screen("DP-2", "same")}

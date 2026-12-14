@@ -1,4 +1,4 @@
-# Noctalia Display Manager
+# Display Manager
 
 Inspect and arrange Wayland displays from Noctalia. On backends that allow editing, you can preview modes, refresh rates, scale, rotation and placement before keeping a change. Unconfirmed previews begin rollback when the 15-second window expires.
 
@@ -6,7 +6,7 @@ Inspect and arrange Wayland displays from Noctalia. On backends that allow editi
 
 | Field | ID |
 | --- | --- |
-| Plugin | `jonilchan/noctalia-display-manager` |
+| Plugin | `jonilchan/display-manager` |
 | Panel | `panel` |
 | Bar widget | `widget` |
 | Control Center shortcut | `open` |
@@ -28,22 +28,22 @@ See [compositor setup](docs/setup.md) for native clients and editing opt-ins.
 
 ### Install
 
-Add the directory **containing** your `noctalia-display-manager` checkout as a local source:
+Clone [Display Manager](https://github.com/jonilchan/display-manager) into a directory named `display-manager`. Add the directory **containing** your `display-manager` checkout as a local source:
 
 ```sh
 noctalia msg plugins source add display-dev path /path/to/parent-directory
-noctalia msg plugins enable jonilchan/noctalia-display-manager
+noctalia msg plugins enable jonilchan/display-manager
 ```
 
-Alternatively, put the checkout in `$XDG_DATA_HOME/noctalia/plugins/noctalia-display-manager` (typically under `~/.local/share`) and enable it in **Settings → Plugins**.
+Alternatively, put the checkout in `$XDG_DATA_HOME/noctalia/plugins/display-manager` (typically under `~/.local/share`) and enable it in **Settings → Plugins**.
 
 ### Open the panel
 
 ```sh
-noctalia msg panel-toggle jonilchan/noctalia-display-manager:panel
+noctalia msg panel-toggle jonilchan/display-manager:panel
 ```
 
-To open it from the bar, add **Noctalia Display Manager** under **Settings → Bar → Widgets → Add Widget**, or use `"jonilchan/noctalia-display-manager:widget"` in your bar configuration. To open it from Control Center, add the **Display Manager** shortcut in its settings. Both entries toggle the same panel.
+To open it from the bar, add **Display Manager** under **Settings → Bar → Widgets → Add Widget**, or use `"jonilchan/display-manager:widget"` in your bar configuration. To open it from Control Center, add the **Display Manager** shortcut in its settings. Both entries toggle the same panel.
 
 ### Use the panel
 
@@ -64,15 +64,15 @@ The panel follows Noctalia’s interface language and falls back to English. Sel
 Run one of these commands to toggle the panel, briefly show display numbers, or refresh the detected outputs and their settings.
 
 ```sh
-noctalia msg plugin jonilchan/noctalia-display-manager:service all open
-noctalia msg plugin jonilchan/noctalia-display-manager:service all identify
-noctalia msg plugin jonilchan/noctalia-display-manager:service all refresh
+noctalia msg plugin jonilchan/display-manager:service all open
+noctalia msg plugin jonilchan/display-manager:service all identify
+noctalia msg plugin jonilchan/display-manager:service all refresh
 ```
 
 On an editable backend, `profile` starts a **15-second preview**. Choose a **Keep** option before time runs out or rollback begins automatically. Choose **Restore** to revert immediately.
 
 ```sh
-noctalia msg plugin jonilchan/noctalia-display-manager:service all profile "Home Office"
+noctalia msg plugin jonilchan/display-manager:service all profile "Home Office"
 ```
 
 Replace `"Home Office"` with the exact name of a profile saved for the current compositor. Quote names containing spaces so the shell passes a single argument.

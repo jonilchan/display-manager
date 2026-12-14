@@ -26,7 +26,7 @@ try:
 except ImportError:  # Python 3.10 still supports session-only updates.
     tomllib = None
 
-MARKER = "# Managed by Noctalia Display Manager (Umbriel)"
+MARKER = "# Managed by Display Manager (Umbriel)"
 MANAGED_KEYS = {"enabled", "mode", "position", "scale", "transform", "vrr"}
 
 
@@ -65,7 +65,7 @@ def load_managed(path):
         raise ValueError("Choose an existing dedicated Umbriel TOML include, not a symlink")
     source = read(path)
     if source.splitlines()[:1] != [MARKER]:
-        raise ValueError("The Umbriel include is not marked as managed by Noctalia Display Manager")
+        raise ValueError("The Umbriel include is not marked as managed by Display Manager")
     data = tomllib.loads(source)
     output = data.get("output", {})
     if set(data) - {"output"} or not isinstance(output, dict):
@@ -241,7 +241,7 @@ class UmbrielWritableBackend(WindowMirrorBackend, UmbrielBackend):
             if fields:
                 updated.setdefault(selector, {}).update(fields)
         candidate = render_managed(updated)
-        with tempfile.TemporaryDirectory(prefix="noctalia-umbriel-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="display-manager-umbriel-") as temporary:
             path = Path(temporary) / "display.toml"
             path.write_text(candidate, encoding="utf-8")
             result = json.loads(command("umbriel", "config", "validate", "-c", str(path), "--json"))

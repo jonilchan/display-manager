@@ -102,6 +102,16 @@ class HotplugTest(unittest.TestCase):
         self.monitor.check()
         self.assertEqual(self.commands, [(PANEL, "on")])
 
+    def test_unknown_monitor_on_same_port_cannot_turn_off_recovered_panel(self):
+        unknown = dict(detected(HDMI), make=None, model=None, serial=None)
+        self.live[HDMI] = unknown
+        self.monitor.check()
+        del self.live[HDMI]
+        self.monitor.check()
+        self.live[HDMI] = unknown
+        self.monitor.check()
+        self.assertEqual(self.commands, [(PANEL, "on")])
+
     def test_other_active_output_or_no_panel(self):
         del self.live[HDMI]
         self.live["DP-1"] = detected("DP-1")

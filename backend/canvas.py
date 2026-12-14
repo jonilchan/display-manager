@@ -65,7 +65,7 @@ def session(peer, model):
     peer.settimeout(2)
     if peer.recv(32) != MESSAGE.pack(1, 1):
         return
-    fd = os.memfd_create("noctalia-display-layout", os.MFD_ALLOW_SEALING)
+    fd = os.memfd_create("display-manager-layout", os.MFD_ALLOW_SEALING)
     try:
         os.ftruncate(fd, WIDTH * HEIGHT * 4)
         fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_SHRINK)

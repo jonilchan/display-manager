@@ -1,7 +1,7 @@
 """Resolve saved and built-in layouts against one compositor inventory."""
-from collections import Counter, defaultdict
 
 from .capabilities import can_toggle, vrr_mode
+from .identity import match_connectors
 from .outputs import internal
 from .profiles import RESERVED, profile_request
 from .state import snapshot
@@ -11,42 +11,6 @@ class ProfileIssue(ValueError):
     def __init__(self, status, names=()):
         super().__init__(", ".join(sorted(set(names))))
         self.status = status
-
-
-def hardware(output):
-    def field(key):
-        value = output.get(key)
-        if not isinstance(value, str) or value.strip().lower() in ("", "unknown", "n/a"):
-            return None
-        return value.strip()
-    return field("make"), field("model"), field("serial")
-
-
-def match_connectors(entries, detected):
-    saved = {}
-    for entry in entries.values():
-        connector = entry["connector"]
-        if not connector or connector in saved:
-            raise ValueError("Ambiguous connector in display profile")
-        saved[connector] = hardware(entry)
-    live = {name: hardware(output) for name, output in detected.items()}
-    counts = Counter(saved.values())
-    by_device = defaultdict(list)
-    for name, key in live.items():
-        by_device[key].append(name)
-    resolved = {}
-    for connector, key in saved.items():
-        if live.get(connector) == key:
-            resolved[connector] = connector
-            continue
-        # A repeated or placeholder serial must never move settings between ports.
-        serial = key[2]
-        if not serial or not serial.lower().removeprefix("0x").strip("0") or counts[key] != 1:
-            continue
-        candidates = by_device[key]
-        if len(candidates) == 1:
-            resolved[connector] = candidates[0]
-    return resolved
 
 
 def saved_layout(profile, detected, *, vrr_edit):

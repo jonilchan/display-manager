@@ -2,6 +2,19 @@
 
 See [local compositor testing](local-compositor-testing.md) for smoke test commands and [compositor support](../README.md#compositor-support) for the features available on each backend.
 
+## Display Manager 0.7.0 rename on 2026-12-14
+
+All 215 tests passed with Luau and local Unix sockets, including the service IPC panel target. Plugin lint passed. These are fixture checks. No nested compositor, physical output or native IPC readback was exercised for the rename. The earlier Hyprland 0.57.2 and Umbriel 1.0.0 nightly results below predate the new managed file names and markers. Live enrollment and timed rollback with the new names remain unverified.
+
+## Monitor replacement on 2026-12-14
+
+- Fixtures passed for profile matching, panel recovery, replacing and reconnecting monitors on one port, conflicting selectors, included-file backup, and hardware changes before KDL replacement and after reload. Niri 26.04 validated temporary KDL candidates. The suite includes Luau service and confirmation tests.
+- Physical laptop, Niri 26.04 and Noctalia 5.7.0. The user authorized testing on the current desktop. HDMI-A-1 KTC H27T13 reported 2560 × 1440 @ 99.965 Hz with null serial in JSON and `Unknown` in the native name. The internal eDP-1 started disabled.
+- Explicit Restore passed. The CLI preview enabled eDP-1 at 1920 × 1200 @ 60.001 Hz at (2560, 0) while HDMI stayed active. Restore disabled eDP-1 and preserved HDMI. A user click interrupted the first timer attempt. The KDL contents were restored but Niri switched the unpinned HDMI mode to 60 Hz on reload. After restoring 99.965 Hz, a fresh preview timed out. The systemd rollback service ran, and native IPC at 18 seconds matched the original inventory with unchanged KDL.
+- The active-path check needed to decode journalctl's JSON byte array for an ANSI-colored log message. After the fix the live path was verified. With user approval the CLI previewed 99.965 Hz from a temporary 60 Hz baseline and saved the KTC rule in the included KDL. The original file matched the backup byte for byte. Reload verification passed and native IPC still reported 99.965 Hz with eDP-1 off.
+- With eDP-1 temporarily enabled, unplugging HDMI left the internal panel active. The USB-C dock exposed USB devices but DRM reported all external connectors disconnected and Niri listed only eDP-1. Cross-port matching remains unverified. HDMI-A-1 subsequently reappeared at 2560 × 1440 @ 99.965 Hz. With both screens on, the existing eDP-1 position (1920, 0) overlapped the requested KTC position, so the live KTC position was (3840, 0). After the user confirmed a picture on direct HDMI, disabling the temporary panel restored KTC to (0, 0) at scale 1 and 99.965 Hz.
+- No nested run, compositor restart or different-model replacement on the same connector in this test. To cover the latter, swap models on one connector, check that the replacement avoids the previous rule, then reconnect the original.
+
 ## Niri hotplug replay and physical verification on 2026-12-14
 
 - All 208 tests passed with Luau and local Unix sockets. All six UI modules compiled and the English and Simplified Chinese translation keys matched.

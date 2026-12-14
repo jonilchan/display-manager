@@ -102,7 +102,13 @@ def journal_path(pid, configured):
         if (stamp < start_mono_lower or stamp > time.monotonic_ns() // 1000
                 or int(entry["__REALTIME_TIMESTAMP"]) < start_real_lower):
             return None
-        match = LOAD_LOG.search(ANSI.sub("", entry["MESSAGE"]))
+        message = entry["MESSAGE"]
+        # journalctl can encode ANSI-colored messages as JSON byte arrays.
+        if isinstance(message, list):
+            if not all(type(byte) is int and 0 <= byte <= 255 for byte in message):
+                return None
+            message = bytes(message).decode("utf-8")
+        match = LOAD_LOG.search(ANSI.sub("", message))
         if not match:
             return None
         advertised = Path(json.loads(match[1]))

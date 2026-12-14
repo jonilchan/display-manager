@@ -49,8 +49,9 @@ assert(command.action=="keep" and command.payload.id=="partial")
 
     def test_service_expires_retry_and_does_not_revive_old_response(self):
         self.run_script("ui/service.luau", """
-local now, request, reply, published, argv = 10
+local now, request, reply, published, argv, opened = 10
 noctalia={
+ togglePanel=function(id) opened=id end,
  pluginDir=function() return "/fixture" end, pluginDataDir=function() return nil end,
  nowMs=function() return now end, tr=function(key) return key end,
  notifyError=function() end, setUpdateInterval=function() end, runStream=function() return true end,
@@ -63,6 +64,8 @@ local function showRetry()
    retryRestore={id="tx", remainingMs=25}}})
 end
 """, """
+onIpc("open")
+assert(opened=="jonilchan/display-manager:panel")
 showRetry()
 assert(published.retryRestore.uiDeadlineMs==35)
 now=35

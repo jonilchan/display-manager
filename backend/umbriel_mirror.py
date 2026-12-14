@@ -6,7 +6,7 @@ APP_ID = "at.yrlf.wl_mirror"
 
 
 class UmbrielMirror(Mirror):
-    unit_prefix = "noctalia-umbriel-mirror-"
+    unit_prefix = "display-manager-umbriel-mirror-"
     placement_error = "wl-mirror did not open visibly on"
 
     def __init__(self, session_path, command, windows):

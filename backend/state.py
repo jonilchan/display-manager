@@ -1,6 +1,7 @@
 """Normalized output and layout model shared by all compositors."""
 import math
 
+from .identity import identity
 from .outputs import has_layout, independent
 
 
@@ -131,10 +132,6 @@ def save_values(state, before, detected):
     if state.get("vrr") == before.get("vrr"):
         result.pop("vrr", None)
     return result
-
-
-def identity(output):
-    return [output.get(key) for key in ("name", "make", "model", "serial")]
 
 
 def matches(expected, actual):

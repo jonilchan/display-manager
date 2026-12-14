@@ -1,1 +1,1 @@
-"""Python helpers for the Noctalia display manager."""
+"""Python helpers for Display Manager."""

@@ -1,6 +1,6 @@
-id = "jonilchan/noctalia-display-manager"
-name = "Noctalia Display Manager"
-version = "0.6.8"
+id = "jonilchan/display-manager"
+name = "Display Manager"
+version = "0.7.0"
 plugin_api = 43
 author = "jonilchan"
 license = "MIT"

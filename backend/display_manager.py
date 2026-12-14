@@ -380,7 +380,7 @@ class Session:
         persisted = {name: save_values(state, before[name], detected[name]) for name, state in changes.items()}
         approvals, files = self.backend.stage_config(changes, persisted, detected)
         transaction = uuid.uuid4().hex
-        unit = "noctalia-display-rollback-" + transaction
+        unit = "display-manager-rollback-" + transaction
         pending = {"id": transaction, "unit": unit,
                    "approvals": approvals, "persisted": persisted, "before": before, "desired": desired, "changed": list(changed),
                    "identities": {name: identity(output) for name, output in detected.items()},

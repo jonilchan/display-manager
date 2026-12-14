@@ -379,7 +379,7 @@ end)
 
 function onIpc(event, payload)
   if event == "open" then
-    noctalia.togglePanel("jonilchan/noctalia-display-manager:panel")
+    noctalia.togglePanel("jonilchan/display-manager:panel")
   elseif event == "identify" then
     identify()
   elseif event == "refresh" then
